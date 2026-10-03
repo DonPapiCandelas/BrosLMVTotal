@@ -82,8 +82,9 @@
                 {
                     var populares = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "docDocument", "docDocumentItem", "docDocumentTaxDetail", "docDocumentPayment", "docDocumentCFD", "docDocumentExt", "docDocumentExtra", "docDocumentPaymentAgenda",
                         "orgBusinessEntity", "orgBusinessEntityMainInfo", "orgCustomer", "orgSupplier", "orgProduct", "orgProductKardex", "orgDepot", "orgCostCenter", "engPaymentTerm", "engTaxType", "engUser", "docFinancialOperation", "docDocumentLot", "docDocumentSerialNumber" };
-                    var tb = ctx.Query("SELECT name FROM sys.tables WHERE name NOT LIKE 'zz%' AND name NOT LIKE 'Import%' AND name NOT LIKE '[_]%' AND (name LIKE 'doc%' OR name LIKE 'org%' OR name LIKE 'eng%' OR name LIKE 'acc%') ORDER BY name")
-                        .Select(r => (object)o("t", S(r["name"]), "p", populares.Contains(S(r["name"])))).ToArray();
+                    var tb = ctx.Query("SELECT name, 'T' AS tipo FROM sys.tables WHERE name NOT LIKE 'zz%' AND name NOT LIKE 'Import%' AND name NOT LIKE '[_]%' AND (name LIKE 'doc%' OR name LIKE 'org%' OR name LIKE 'eng%' OR name LIKE 'acc%') " +
+                        "UNION ALL SELECT name, 'V' FROM sys.views WHERE name LIKE 'vw%' AND name NOT LIKE '%-%' ORDER BY name")
+                        .Select(r => (object)o("t", S(r["name"]), "p", populares.Contains(S(r["name"])), "v", S(r["tipo"]) == "V")).ToArray();
                     data = o("tablas", tb);
                 }
                 else if (action == "esquemaColumnas")
@@ -136,4 +137,55 @@
                     }
                     sqlRefsE = null; cacheRefE.Clear(); refsExistenE.Clear();
                     data = o("ok", true);
+                }
+                else if (action == "formatosListado")
+                {
+                    var lf = ctx.Query("SELECT f.PrintFormatID, f.ModuleID, ISNULL(m.ModuleName,'') AS Modulo, f.FormatName, ISNULL(f.FormatIsDefault,0) AS Def, f.FileName FROM engModulePrintFormat f LEFT JOIN engModule m ON m.ModuleID=f.ModuleID " +
+                        "WHERE ISNULL(f.FileName,'')<>'' AND (f.FileName LIKE '%.htm' OR f.FileName LIKE '%.html') ORDER BY m.ModuleName, f.FormatIsDefault DESC, f.FormatName")
+                        .Select(r => (object)o("id", L(r["PrintFormatID"]), "modulo", S(r["Modulo"]), "nombre", S(r["FormatName"]), "def", B(r["Def"]), "archivo", S(r["FileName"]))).ToArray();
+                    data = o("formatos", lf);
+                }
+                else if (action == "etiquetasInfo")
+                {
+                    sinResolverE.Clear();
+                    data = InfoEtiquetasE(Convert.ToInt64(p["docId"]));
+                }
+                else if (action == "refDetalle")
+                {
+                    string kd = S(p["k"]); long dd = Convert.ToInt64(p["docId"]); long itd = 0;
+                    try { itd = Convert.ToInt64(ctx.Scalar("SELECT ISNULL(MIN(DocumentItemID),0) FROM docDocumentItem WHERE DocumentID=" + dd + " AND DeletedOn IS NULL")); } catch { }
+                    var rr = ctx.Query("SELECT SQL, ISNULL(Description,'') AS Descr, ISNULL(Custom,0) AS Cus FROM engAddendaFieldRef WHERE FieldRefKey=N'" + kd.Replace("'", "''") + "' AND DeletedOn IS NULL");
+                    string sqlD = rr.Count > 0 ? S(rr[0]["SQL"]) : ""; string valD = "", errD = null;
+                    if (sqlD.Trim() != "")
+                    {
+                        try { var vv = ctx.Scalar(sqlD.Replace("{DocumentID}", dd.ToString()).Replace("{DocumentItemID}", itd.ToString())); valD = vv == null || vv is DBNull ? "" : (vv is DateTime vd ? vd.ToString("dd/MM/yyyy") : Convert.ToString(vv, ciE)); }
+                        catch (Exception exd) { errD = exd.Message; }
+                    }
+                    data = o("sql", sqlD, "valor", valD, "error", errD, "propia", rr.Count > 0 && B(rr[0]["Cus"]), "desc", rr.Count > 0 ? S(rr[0]["Descr"]) : "");
+                }
+                else if (action == "refEjecutar")
+                {
+                    // Ejecuta una consulta de LECTURA para probarla con el documento elegido (muestra las primeras filas)
+                    string sqlE = S(p["sql"]).Trim().TrimEnd(';').Trim(); long dE = Convert.ToInt64(p["docId"]); long iE = p.ContainsKey("itemId") ? Convert.ToInt64(p["itemId"]) : 0;
+                    int maxF = p.ContainsKey("max") ? Convert.ToInt32(p["max"]) : 50;
+                    if (iE == 0) { try { iE = Convert.ToInt64(ctx.Scalar("SELECT ISNULL(MIN(DocumentItemID),0) FROM docDocumentItem WHERE DocumentID=" + dE + " AND DeletedOn IS NULL")); } catch { } }
+                    string sinCom = System.Text.RegularExpressions.Regex.Replace(sqlE, @"--[^\n]*|/\*[\s\S]*?\*/", " ").Trim();
+                    if (!System.Text.RegularExpressions.Regex.IsMatch(sinCom, @"^(SELECT|WITH)\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase)) throw new Exception("La consulta debe empezar con SELECT (o WITH).");
+                    if (sinCom.Contains(";")) throw new Exception("Escribe una sola consulta (sin «;» en medio).");
+                    if (System.Text.RegularExpressions.Regex.IsMatch(sinCom, @"\b(INSERT|UPDATE|DELETE|DROP|ALTER|TRUNCATE|EXEC|EXECUTE|MERGE|CREATE|GRANT|REVOKE|BACKUP|RESTORE|SHUTDOWN|INTO|OPENROWSET|OPENQUERY|xp_\w*)\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase)) throw new Exception("La consulta solo puede leer datos (SELECT).");
+                    var colsE = new List<string>(); var filasE = new List<object>(); int totalE = 0; string errE = null;
+                    try
+                    {
+                        using (var cn = ctx.OpenConn()) using (var cm = cn.CreateCommand())
+                        {
+                            cm.CommandText = "SET NOCOUNT ON; SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED; " + sqlE.Replace("{DocumentID}", dE.ToString()).Replace("{DocumentItemID}", iE.ToString()); cm.CommandTimeout = 20;
+                            using (var rd = cm.ExecuteReader())
+                            {
+                                for (int ci = 0; ci < rd.FieldCount; ci++) colsE.Add(rd.GetName(ci));
+                                while (rd.Read()) { totalE++; if (filasE.Count < maxF) { var fe = new object[rd.FieldCount]; for (int ci = 0; ci < rd.FieldCount; ci++) { var vv = rd.GetValue(ci); fe[ci] = vv == null || vv is DBNull ? null : (vv is DateTime vd ? vd.ToString("dd/MM/yyyy HH:mm") : Convert.ToString(vv, ciE)); } filasE.Add(fe); } if (totalE >= 5000) { cm.Cancel(); break; } }
+                            }
+                        }
+                    }
+                    catch (Exception exq) { errE = exq.Message; }
+                    data = o("columnas", colsE.ToArray(), "filas", filasE.ToArray(), "total", totalE, "error", errE);
                 }
