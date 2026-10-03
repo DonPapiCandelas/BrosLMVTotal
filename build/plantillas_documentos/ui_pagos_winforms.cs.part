@@ -224,8 +224,9 @@ void Acomodar()
 {
     int W = frm.ClientSize.Width, H = frm.ClientSize.Height, m = 12, w = W - 2 * m;
     ribbon.SetBounds(m, 10, w, 100); info.Location = new Point(ribbon.Width - info.Width - 10, 6);
+    bool verTipos = TIPOS.Count > 1; pTipos.Visible = verTipos;      // con un solo tipo (cobro o pago, plantillas separadas) no hace falta la franja
     pTipos.SetBounds(m, 118, w, 40);
-    int y = 166; g1.SetBounds(m, y, 620, 132); g2.SetBounds(m + 632, y, w - 632, 132); y += 140;
+    int y = verTipos ? 166 : 118; g1.SetBounds(m, y, 620, 132); g2.SetBounds(m + 632, y, w - 632, 132); y += 140;
     g3.SetBounds(m, y, w, 84); pEdad.SetBounds(14, 36, g3.Width - 28, 40); y += 92;
     int yb = H - 40 - 108 - 8;
     g5.SetBounds(m, yb, w, 108); lblTotEt.Location = new Point(g5.Width - 254, 32); lblTot.Location = new Point(g5.Width - 254, 46);

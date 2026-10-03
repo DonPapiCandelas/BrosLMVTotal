@@ -669,8 +669,10 @@ def principal():
         w = W - 2 * m
         ribbon.SetBounds(m, 10, w, 100)
         info.Location = Point(ribbon.Width - info.Width - 10, 6)
+        ver_tipos = len(TIPOS) > 1
+        p_tipos.Visible = ver_tipos      # con un solo tipo (cobro o pago, plantillas separadas) no hace falta la franja
         p_tipos.SetBounds(m, 118, w, 40)
-        y = 166
+        y = 166 if ver_tipos else 118
         g1.SetBounds(m, y, 620, 132)
         g2.SetBounds(m + 632, y, w - 632, 132)
         y += 140
@@ -729,7 +731,7 @@ def principal():
         t = round(sum(seleccion.values()), 2)
         ent = E["ent"]
         pend = ES[ent["id"]][0] if ent is not None and ent["id"] in ES else 0.0
-        mon = float(nud_monto.Value)
+        mon = Convert.ToDouble(nud_monto.Value)
         lbl_n.Text = str(len(seleccion))
         lbl_sal.Text = "{:,.2f}".format(pend)
         lbl_q.Text = "{:,.2f}".format(pend - t)
@@ -838,7 +840,7 @@ def principal():
     def repartir():
         if E["ent"] is None:
             raise Exception("Elige primero la persona.")
-        m = float(nud_monto.Value)
+        m = Convert.ToDouble(nud_monto.Value)
         if m <= 0:
             nud_monto.Focus()
             raise Exception("Captura el monto que se va a repartir.")
