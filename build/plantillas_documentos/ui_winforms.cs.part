@@ -8,7 +8,7 @@
 // Los manejadores llevan try/catch porque, en modeless, el script «ya terminó» cuando se hace clic. Al guardar SIEMPRE se abre el documento nativo de Comercial.
 // ===================================================================================================================================
 class Opcion { public int Id { get; set; } public string Nombre { get; set; } public string Extra { get; set; } public override string ToString() => Nombre; }
-class Fila { public int Id; public string Clave = "", Nombre = "", Unidad = ""; public double Cant = 1, Max = 0, Precio, Desc; public int Imp; public long OrigenItem; public long Origen; }
+class Fila { public int Id; public string Clave = "", Nombre = "", Unidad = ""; public double Cant = 1, Max = 0, Precio, Desc; public int Imp; public long OrigenItem; public long Origen; public bool Auto; }
 class Pastilla { public string Titulo, Valor; public Color Color; }
 
 var catalogo = Catalogos(CLAVES);
@@ -275,7 +275,10 @@ frm.Resize += (s, e) => Distribuir();
 
 // ---------- lógica ----------
 Dictionary<string, object> ProdPor(int id) => productos.FirstOrDefault(x => I(x["id"]) == id);
-double PrecioDe(int id) { var p = ProdPor(id); return p == null ? 0 : !EsVenta() ? D(p["costo"]) : D(p["venta"]); }
+// Los precios y costos del catálogo están en pesos: en un documento en otra moneda se convierten con el tipo de cambio capturado
+double TcPesos() { var m = MonedaSel(); return m != null && S(m["simbolo"]) != "MXN" && nudTC.Value > 0 ? (double)nudTC.Value : 1.0; }
+double tcPrev = 1.0; bool enCambioMon = false;
+double PrecioDe(int id) { var p = ProdPor(id); return p == null ? 0 : Math.Round((!EsVenta() ? D(p["costo"]) : D(p["venta"])) / TcPesos(), 4); }
 double ExistDe(int id) { object e; if (!existencias.TryGetValue(id.ToString(), out e)) return 0; var mm = (Dictionary<string, object>)e; object q; var a = cmbAlm.SelectedItem as Opcion; return a != null && mm.TryGetValue(a.Id.ToString(), out q) ? D(q) : 0; }
 Dictionary<string, object> MonedaSel() { var o = cmbMon.SelectedItem as Opcion; return o == null ? null : monedas.FirstOrDefault(x => I(x["id"]) == o.Id); }
 
@@ -399,7 +402,7 @@ void CambiarTipo(int idx)
     foreach (var c in cat("condiciones").Where(c => (string)t["lado"] == "C" ? (bool)c["venta"] : (bool)c["compra"])) cmbCond.Items.Add(new Opcion { Id = I(c["id"]), Nombre = S(c["nombre"]) });
     if (cmbCond.Items.Count > 0) cmbCond.SelectedIndex = 0;
     verG3 = ConCfdi(); metodoManual = false; AutoMetodo();
-    foreach (var f in filas) f.Precio = PrecioDe(f.Id);
+    foreach (var f in filas) { f.Precio = PrecioDe(f.Id); f.Auto = true; }
     lblPie.Text = "Elaboró: " + (quienSoy == "" ? "—" : quienSoy) + "      Empresa: " + nombreEmpresa + "      Módulo " + (int)t["modulo"] + " · " + (string)t["nombre"];
     object fo; txtFolio.Text = folios.TryGetValue((string)t["clave"], out fo) ? "≈ " + fo : ""; txtSerie.Text = "";
     try { var a = cmbAlm.SelectedItem as Opcion; string pre = a == null ? "" : ctx.erp.GetFolioPrefix((int)t["modulo"], a.Id); txtSerie.Text = pre ?? ""; } catch { }
@@ -433,8 +436,8 @@ void AgregarCaptura()
     int id = I(prodSel["id"]); double cant = (double)nudCant.Value, precio = (double)nudPrecio.Value, desc = (double)nudDesc.Value; int imp = (cmbImp.SelectedItem as Opcion)?.Id ?? 0;
     if (cant <= 0) { nudCant.Focus(); throw new Exception("La cantidad debe ser mayor a cero."); }
     var ya = filas.FirstOrDefault(f => f.Id == id && f.Origen == 0);
-    if (ya != null) { ya.Cant += cant; if (precio > 0) ya.Precio = precio; ya.Desc = desc; ya.Imp = imp; }
-    else filas.Add(new Fila { Id = id, Clave = S(prodSel["clave"]), Nombre = S(prodSel["nombre"]), Unidad = S(prodSel["unidad"]), Cant = cant, Precio = precio, Desc = desc, Imp = imp });
+    if (ya != null) { ya.Cant += cant; if (precio > 0) { ya.Precio = precio; ya.Auto = Math.Abs(precio - PrecioDe(id)) < 1e-4; } ya.Desc = desc; ya.Imp = imp; }
+    else filas.Add(new Fila { Id = id, Clave = S(prodSel["clave"]), Nombre = S(prodSel["nombre"]), Unidad = S(prodSel["unidad"]), Cant = cant, Precio = precio, Auto = Math.Abs(precio - PrecioDe(id)) < 1e-4, Desc = desc, Imp = imp });
     lstProd.Visible = false; LimpiarCaptura(); PintarGrid(); txtProd.Focus();
 }
 void ElegirProducto(Dictionary<string, object> p)
@@ -469,7 +472,7 @@ grid.CellEndEdit += (_, ev) => Seguro(() =>
     var f = filas[ev.RowIndex]; string col = grid.Columns[ev.ColumnIndex].Name; var v = grid.Rows[ev.RowIndex].Cells[col].Value;
     double n; double.TryParse(Convert.ToString(v, CultureInfo.CurrentCulture), NumberStyles.Any, CultureInfo.CurrentCulture, out n); if (n < 0) n = 0;
     if (col == "Cant") { f.Cant = f.Max > 0 && n > f.Max ? f.Max : n; grid.Rows[ev.RowIndex].Cells["Cant"].Value = f.Cant; }
-    else if (col == "Precio") f.Precio = n;
+    else if (col == "Precio") { f.Precio = n; f.Auto = false; }
     else if (col == "DescPerc") { f.Desc = Math.Min(100, n); grid.Rows[ev.RowIndex].Cells["DescPerc"].Value = f.Desc; }
     else if (col == "Imp" && v != null) f.Imp = Convert.ToInt32(v);
     Totales();
@@ -478,7 +481,20 @@ grid.CurrentCellDirtyStateChanged += (_, __) => { if (grid.IsCurrentCellDirty &&
 grid.DataError += (_, ev) => ev.ThrowException = false;
 grid.KeyDown += (_, ev) => { if (ev.KeyCode == Keys.Delete && !grid.IsCurrentCellInEditMode) Seguro(() => { if (grid.CurrentRow != null && grid.CurrentRow.Index < filas.Count) { filas.RemoveAt(grid.CurrentRow.Index); PintarGrid(); } }); };
 cmbAlm.SelectedIndexChanged += (_, __) => Seguro(() => { PintarGrid(); try { var a = cmbAlm.SelectedItem as Opcion; txtSerie.Text = a == null ? "" : ctx.erp.GetFolioPrefix((int)TipoActual()["modulo"], a.Id) ?? ""; } catch { } });
-cmbMon.SelectedIndexChanged += (_, __) => Seguro(() => { var m = MonedaSel(); if (m != null) { nudTC.Value = (decimal)Math.Max(0.0001, D(m["tc"])); nudTC.Enabled = S(m["simbolo"]) != "MXN"; } Totales(); });
+cmbMon.SelectedIndexChanged += (_, __) => Seguro(() =>
+{
+    var m = MonedaSel(); enCambioMon = true; if (m != null) { nudTC.Value = (decimal)Math.Max(0.0001, S(m["simbolo"]) == "MXN" ? 1.0 : D(m["tc"])); nudTC.Enabled = S(m["simbolo"]) != "MXN"; } enCambioMon = false;
+    Repreciar(true);
+});
+// Al cambiar de moneda: los precios del catálogo (automáticos) se recalculan desde su precio en pesos; los que la persona escribió se convierten proporcionalmente; los de un documento de origen se respetan.
+// Al ajustar solo el tipo de cambio: se recalculan los automáticos.
+void Repreciar(bool cambioMoneda)
+{
+    double ahora = TcPesos(), antes = tcPrev; tcPrev = ahora;
+    foreach (var f in filas) { if (f.Origen != 0) continue; if (f.Auto) f.Precio = PrecioDe(f.Id); else if (cambioMoneda && Math.Abs(ahora - antes) > 1e-9) f.Precio = Math.Round(f.Precio * antes / ahora, 4); }
+    PintarGrid(); Totales();
+}
+nudTC.ValueChanged += (_, __) => Seguro(() => { if (!enCambioMon) Repreciar(false); });
 cmbCond.SelectedIndexChanged += (_, __) => Seguro(AutoMetodo);
 cmbMetodo.SelectionChangeCommitted += (_, __) => Seguro(() => { metodoManual = true; if (ClaveDe(cmbMetodo) == "PPD") { suspender = true; PonerPorClave(cmbForma, "99"); suspender = false; } Totales(); });
 cmbForma.SelectionChangeCommitted += (_, __) => Seguro(() => { metodoManual = true; Totales(); });

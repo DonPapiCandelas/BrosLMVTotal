@@ -1,0 +1,1001 @@
+// lang: csharp
+// AppKey recomendado: CREAR_VENTA_WINFORMS
+// Plantilla: Crear documento de venta (C# · ventana Windows Forms)
+// Categoria: Documentos
+// Documentacion: CREAR_DOCUMENTO.html
+// job: safe-offline
+// Crea un documento de Comercial desde una ventana de Windows Forms: factura de cliente, pedido o remisión (ventas). Plantilla separada a propósito: solo VENTAS (clientes), para que quien la use no vea el otro lado.
+// Es una plantilla de EJEMPLO funcional: ábrela, pruébala, y copia lo que necesites. Documentación: clic secundario sobre la plantilla → «Ver documentación».
+//
+// Qué enseña:
+//   · El patrón completo de creación: NuevoDocumento → perfil del módulo → AgregarArticulo × N → RecalcCompleto → AffectStockNEW (solo si el módulo lo pide) → Save → agenda de pago.
+//   · Documentos DERIVADOS: selecciona antes una o varias órdenes de compra (o un pedido) en la lista y la ventana ofrece partir de ellas con lo que aún falta por surtir.
+//   · Ventana modeless (Show, nunca ShowDialog) con try/catch en cada manejador, como exige MANUAL §10.2.
+// Para un botón de un solo tipo (por ejemplo solo «Orden de compra») deja esa fila en la tabla TIPOS y borra las demás.
+
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Globalization;
+using System.Linq;
+using System.Web.Script.Serialization;
+using System.Windows.Forms;
+
+var ci = CultureInfo.InvariantCulture;
+var ser = new JavaScriptSerializer { MaxJsonLength = 128 * 1024 * 1024 };
+
+string S(object v) => v == null || v is DBNull ? "" : Convert.ToString(v, ci);
+long L(object v) { try { return v == null || v is DBNull ? 0 : Convert.ToInt64(v, ci); } catch { return 0; } }
+int I(object v) { try { return v == null || v is DBNull ? 0 : Convert.ToInt32(v, ci); } catch { return 0; } }
+double D(object v) { try { return v == null || v is DBNull ? 0.0 : Convert.ToDouble(v, ci); } catch { return 0.0; } }
+bool Nulo(object v) => v == null || v is DBNull;
+string Sq(string s) => (s ?? "").Replace("'", "''");                       // texto para un literal SQL
+string Num(double d) => d.ToString("0.########", ci);                       // número para un literal SQL (siempre con punto)
+
+int empresa = ctx.erp.OwnedBusinessEntityId;
+
+// ---------- Borrador y preferencias (archivos en la carpeta local de datos de la persona) ----------
+// El borrador guarda lo capturado cada vez que cambia algo: si la ventana se cierra sin querer (o Comercial se cae) se puede recuperar al abrirla de nuevo.
+string CarpetaLocal() { string d = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "BrosLMV", "borradores"); System.IO.Directory.CreateDirectory(d); return d; }
+string ArchivoBorrador(string que) { int u = 0; try { u = ctx.erp.UserId; } catch { } return System.IO.Path.Combine(CarpetaLocal(), que + "_" + empresa + "_" + u + ".json"); }
+string LeerBorrador(string que, bool vence = true) { try { string a = ArchivoBorrador(que); if (!System.IO.File.Exists(a) || (vence && (DateTime.Now - System.IO.File.GetLastWriteTime(a)).TotalDays > 7)) return null; return System.IO.File.ReadAllText(a, System.Text.Encoding.UTF8); } catch { return null; } }
+void GuardarBorrador(string que, string json) { try { System.IO.File.WriteAllText(ArchivoBorrador(que), json, new System.Text.UTF8Encoding(false)); } catch { } }
+void BorrarBorrador(string que) { try { string a = ArchivoBorrador(que); if (System.IO.File.Exists(a)) System.IO.File.Delete(a); } catch { } }
+
+// ===================================================================================================================================
+// TIPOS DE DOCUMENTO. Cada fila es el «perfil» que Comercial espera de ese módulo (confirmado contra capturas del documento nativo).
+// Para quitar un tipo del formulario borra su fila; para agregar otro, copia una fila y ajusta sus datos. Nada más depende de esta tabla.
+//   clave · nombre · módulo · lado (C = cliente, P = proveedor) · de dónde sale el precio (venta/compra) · perfil SQL de encabezado ·
+//   ¿lleva condición de pago? · ¿lleva fecha de entrega? · cómo se liga al origen (""/cabecera/partida/entrega) · módulo de origen
+// ===================================================================================================================================
+Dictionary<string, object> T(string clave, string nombre, int modulo, string lado, string precio, string perfil, bool condicion, bool entrega, string vinculo, int origen) =>
+    new Dictionary<string, object> { ["clave"] = clave, ["nombre"] = nombre, ["modulo"] = modulo, ["lado"] = lado, ["precio"] = precio, ["perfil"] = perfil,
+        ["condicion"] = condicion, ["entrega"] = entrega, ["vinculo"] = vinculo, ["origen"] = origen };
+var TIPOS = new List<Dictionary<string, object>>
+{
+    T("factura_cliente", "Factura de cliente",   21,  "C", "venta",  "DepotIDFrom=0, StatusDeliveryID=0",                                  true,  false, "",         0),
+    T("pedido",          "Pedido de cliente",    967, "C", "venta",  "DepotIDFrom=0, StatusDeliveryID=3, StatusPaidID=0",                  true,  true,  "",         0),
+    T("remision",        "Remisión (entrega)",   157, "C", "venta",  "DepotIDFrom=0, PaymentTermID=0, StatusDeliveryID=0",                 false, true,  "cabecera", 967),
+};
+var tipoPor = TIPOS.ToDictionary(t => (string)t["clave"]);
+bool LlevaCfdi(string clave) => clave == "factura_cliente";          // uso del CFDI, forma y método de pago: solo el comprobante fiscal
+
+// ---------- Catálogos para el formulario ----------
+Dictionary<string, object> Catalogos(IEnumerable<string> claves)
+{
+    var cat = new Dictionary<string, object>();
+    cat["almacenes"] = ctx.Query("SELECT DepotID AS id, DepotName AS nombre FROM orgDepot WHERE DeletedOn IS NULL AND OwnedBusinessEntityID = " + empresa + " ORDER BY DepotName")
+        .Select(r => new Dictionary<string, object> { ["id"] = I(r["id"]), ["nombre"] = S(r["nombre"]) }).ToList();
+    // Cliente o proveedor con lo que ayuda a decidir al capturar: RFC, condición de pago y descuento habituales, límite de crédito, saldo abierto y fecha de su último documento.
+    // Saldo = facturas, notas de cargo, recibos y gastos con saldo menos notas de crédito con saldo (docDocument.Balance; es la foto de hoy).
+    string ent(string tabla) =>
+        "SELECT be.BusinessEntityID AS id, ISNULL(be.CommercialName, be.OfficialName) AS nombre, ISNULL(mi.OfficialNumber,'') AS rfc, ISNULL(x.PaymentTermID,0) AS cond, ISNULL(x.Discount,0) AS descto, " +
+        "ISNULL(x.CreditLimit,0) AS credito, ISNULL(sd.Saldo,0) AS saldo, sd.Ultimo AS ultimo, ISNULL(x.CurrencyID,0) AS moneda, " + (tabla == "orgCustomer" ? "ISNULL(x.ReceptorUsoCFDI,'')" : "''") + " AS uso FROM " + tabla + " x " +
+        "JOIN orgBusinessEntity be ON be.BusinessEntityID = x.BusinessEntityID LEFT JOIN orgBusinessEntityMainInfo mi ON mi.BusinessEntityID = be.BusinessEntityID " +
+        "LEFT JOIN (SELECT d.BusinessEntityID, SUM(CASE WHEN d.DocumentTypeID = 6 THEN -ISNULL(d.Balance,0) ELSE ISNULL(d.Balance,0) END) AS Saldo, MAX(d.DateDocument) AS Ultimo FROM docDocument d " +
+        "  WHERE d.DeletedOn IS NULL AND d.CancelledOn IS NULL AND d.OwnedBusinessEntityID = " + empresa + " AND d.DocumentTypeID IN (5,6,7,8,9,13) GROUP BY d.BusinessEntityID) sd ON sd.BusinessEntityID = be.BusinessEntityID " +
+        "WHERE be.DeletedOn IS NULL AND x.DeletedOn IS NULL ORDER BY nombre";
+    Func<string, List<Dictionary<string, object>>> lista = tabla => ctx.Query(ent(tabla))
+        .Select(r => new Dictionary<string, object> { ["id"] = I(r["id"]), ["nombre"] = S(r["nombre"]), ["rfc"] = S(r["rfc"]), ["cond"] = I(r["cond"]), ["desc"] = D(r["descto"]),
+            ["credito"] = D(r["credito"]), ["saldo"] = D(r["saldo"]), ["moneda"] = I(r["moneda"]), ["uso"] = S(r["uso"]), ["ultimo"] = Nulo(r["ultimo"]) ? "" : Convert.ToDateTime(r["ultimo"], ci).ToString("yyyy-MM-dd") }).ToList();
+    var lados = TIPOS.Where(t => claves.Contains((string)t["clave"])).Select(t => (string)t["lado"]).Distinct().ToList();
+    cat["clientes"] = lados.Contains("C") ? lista("orgCustomer") : new List<Dictionary<string, object>>();
+    cat["proveedores"] = lados.Contains("P") ? lista("orgSupplier") : new List<Dictionary<string, object>>();
+    cat["condiciones"] = ctx.Query("SELECT PaymentTermID AS id, PaymentTermName AS nombre, Sales AS v, Buys AS c FROM engPaymentTerm WHERE DeletedOn IS NULL ORDER BY PaymentTermID")
+        .Select(r => new Dictionary<string, object> { ["id"] = I(r["id"]), ["nombre"] = S(r["nombre"]), ["venta"] = I(r["v"]) == 1, ["compra"] = I(r["c"]) == 1 }).ToList();
+    // Moneda con su tipo de cambio vigente; catálogos del SAT (forma de pago, método de pago, uso del CFDI) tal como los guarda Comercial; centros de costo de la empresa
+    cat["monedas"] = ctx.Query("SELECT CurrencyID AS id, IntlSymbol AS simbolo, Currency AS nombre, Rate AS tc FROM vwLBSCurrencyList ORDER BY CurrencyID")
+        .Select(r => new Dictionary<string, object> { ["id"] = I(r["id"]), ["simbolo"] = S(r["simbolo"]), ["nombre"] = S(r["nombre"]), ["tc"] = D(r["tc"]) }).ToList();
+    Func<string, string, List<Dictionary<string, object>>> sat = (g1, g2) =>
+    {
+        var l = ctx.Query("SELECT ISNULL(Custom1,'') AS clave, ItemValue AS nombre FROM engRefCombo WHERE DeletedOn IS NULL AND CboGroupName = N'" + g1 + "' AND ISNULL(Custom1,'') <> '' ORDER BY CboOrder, ItemData");
+        if (l.Count == 0 && g2 != null) l = ctx.Query("SELECT ISNULL(Custom1,'') AS clave, ItemValue AS nombre FROM engRefCombo WHERE DeletedOn IS NULL AND CboGroupName = N'" + g2 + "' AND ISNULL(Custom1,'') <> '' ORDER BY CboOrder, ItemData");
+        return l.Select(r => new Dictionary<string, object> { ["clave"] = S(r["clave"]), ["nombre"] = S(r["nombre"]) }).ToList();
+    };
+    cat["formas"] = sat("Anexo20v33_FormaPago", null);
+    cat["metodos"] = sat("Anexo20v33_MetodoDePago", null);
+    cat["usos"] = sat("Anexo20v40_UsoCFDI", "Anexo20v33_UsoCFDI");
+    cat["centros"] = ctx.Query("SELECT CostCenterID AS id, CostCenterName AS nombre FROM orgCostCenter WHERE DeletedOn IS NULL AND OwnedBusinessEntityID IN (0, " + empresa + ") ORDER BY CostCenterName")
+        .Select(r => new Dictionary<string, object> { ["id"] = I(r["id"]), ["nombre"] = S(r["nombre"]) }).ToList();
+    cat["impuestos"] = ctx.Query("SELECT t.TaxTypeID AS id, t.TaxTypeName AS nombre, ISNULL(tp.IVA_Perc,0) AS perc FROM vwLBSTaxType t LEFT JOIN vwLBSTaxPerc tp ON tp.TaxTypeID = t.TaxTypeID ORDER BY t.TaxTypeName")
+        .Select(r => new Dictionary<string, object> { ["id"] = I(r["id"]), ["nombre"] = S(r["nombre"]), ["perc"] = D(r["perc"]) }).ToList();
+    // Productos: lo mínimo para buscar y poner precio. Tope de seguridad: un catálogo enorme se carga por completo pero se avisa.
+    cat["productos"] = ctx.Query("SELECT TOP 30000 ProductID AS id, ISNULL(ProductKey,'') AS clave, ProductName AS nombre, ISNULL(Unit,'') AS unidad, ISNULL(TaxTypeID,0) AS imp, " +
+        "ISNULL(PriceList,0) AS venta, ISNULL(CostPrice,0) AS costo, ISNULL(BarCode,'') AS barras, ISNULL(UseLot,0) AS lote, ISNULL(UseSerialNumber,0) AS serie, ISNULL(ProductIsService,0) AS servicio " +
+        "FROM orgProduct WHERE DeletedOn IS NULL ORDER BY ProductName")
+        .Select(r => new Dictionary<string, object> { ["id"] = I(r["id"]), ["clave"] = S(r["clave"]), ["nombre"] = S(r["nombre"]), ["unidad"] = S(r["unidad"]), ["imp"] = I(r["imp"]),
+            ["venta"] = D(r["venta"]), ["costo"] = D(r["costo"]), ["barras"] = S(r["barras"]), ["lote"] = I(r["lote"]) == 1, ["serie"] = I(r["serie"]) == 1, ["servicio"] = I(r["servicio"]) == 1 }).ToList();
+    // Existencias por almacén (suma del kardex): {productoId: {almacenId: cantidad}}; un producto sin movimientos no aparece (existencia 0)
+    var exist = new Dictionary<string, object>();
+    try
+    {
+        foreach (var r in ctx.Query("SELECT ProductID, DepotID, SUM(Quantity) AS Q FROM orgProductKardex WHERE ISNULL(Cancelled,0) = 0 GROUP BY ProductID, DepotID HAVING ABS(SUM(Quantity)) > 0.00001"))
+        {
+            string pid = S(r["ProductID"]); if (!exist.ContainsKey(pid)) exist[pid] = new Dictionary<string, object>();
+            ((Dictionary<string, object>)exist[pid])[S(r["DepotID"])] = Math.Round(D(r["Q"]), 4);
+        }
+    }
+    catch { }
+    cat["existencias"] = exist;
+    // Siguiente folio probable de cada tipo (lo asigna Comercial al guardar; aquí solo se muestra)
+    var folios = new Dictionary<string, object>();
+    foreach (var t in TIPOS.Where(t => claves.Contains((string)t["clave"])))
+        folios[(string)t["clave"]] = I(ctx.Scalar("SELECT ISNULL((SELECT TOP 1 ISNULL(TRY_CONVERT(int, Folio),0) + 1 FROM docDocument WHERE ModuleID = " + (int)t["modulo"] + " AND OwnedBusinessEntityID = " + empresa + " AND DeletedOn IS NULL ORDER BY DocumentID DESC), 1)"));          // el folio del último documento + 1
+    cat["folios"] = folios;
+    return cat;
+}
+
+// ---------- Documentos de origen (los que estaban seleccionados al lanzar el botón) ----------
+// Para cada documento seleccionado cuyo módulo sirve de origen de algún tipo: sus partidas con lo que AÚN falta por surtir PARA CADA TIPO DERIVADO
+// (una orden de compra puede estar toda recibida y aún sin facturar). «Lo ya surtido» se cuenta por la columna de vínculo propia de cada tipo:
+//   Recepción → DeliverDocumentItemID · Factura de compra → SourceDocumentItemID · Remisión → por producto, dentro de las remisiones que apuntan al pedido (SourceDocumentID).
+List<Dictionary<string, object>> Origenes(IList<long> ids)
+{
+    var res = new List<Dictionary<string, object>>();
+    if (ids == null || ids.Count == 0) return res;
+    var docs = ctx.Query("SELECT d.DocumentID, d.ModuleID, d.FolioPrefix, d.Folio, d.BusinessEntityID, d.DepotID, d.DateDocument, ISNULL(d.Total,0) AS Total, ISNULL(be.CommercialName, be.OfficialName) AS Entidad FROM docDocument d " +
+        "LEFT JOIN orgBusinessEntity be ON be.BusinessEntityID = d.BusinessEntityID WHERE d.DocumentID IN (" + string.Join(",", ids.Select(x => x.ToString(ci))) + ") " +
+        "AND d.DeletedOn IS NULL AND d.CancelledOn IS NULL AND d.OwnedBusinessEntityID = " + empresa);
+    foreach (var d in docs)
+    {
+        int mod = I(d["ModuleID"]); long id = L(d["DocumentID"]);
+        var derivados = TIPOS.Where(t => (int)t["origen"] == mod).ToList();
+        if (derivados.Count == 0) continue;
+        var porTipo = new Dictionary<string, object>();
+        foreach (var t in derivados)
+        {
+            string v = (string)t["vinculo"]; int mDer = (int)t["modulo"];
+            string sql;
+            if (v == "cabecera")
+                sql = "SELECT MIN(i.DocumentItemID) AS Item, i.ProductID, ISNULL(MAX(p.ProductKey),'') AS Clave, MAX(i.Description) AS Descr, ISNULL(MAX(i.Unit),'') AS Unidad, " +
+                      "SUM(i.Quantity) - ISNULL((SELECT SUM(x.Quantity) FROM docDocumentItem x JOIN docDocument xd ON xd.DocumentID = x.DocumentID WHERE x.DeletedOn IS NULL AND xd.DeletedOn IS NULL AND xd.CancelledOn IS NULL " +
+                      "  AND xd.SourceDocumentID = " + id + " AND xd.ModuleID = " + mDer + " AND x.ProductID = i.ProductID), 0) AS Pend, MAX(ISNULL(i.UnitPrice,0)) AS Precio, MAX(ISNULL(i.DiscountPerc,0)) AS Descuento, MAX(ISNULL(i.TaxTypeID,0)) AS Imp " +
+                      "FROM docDocumentItem i LEFT JOIN orgProduct p ON p.ProductID = i.ProductID WHERE i.DocumentID = " + id + " AND i.DeletedOn IS NULL AND i.ProductID > 0 GROUP BY i.ProductID ORDER BY MIN(i.DocumentItemID)";
+            else
+            {
+                string col = v == "entrega" ? "x.DeliverDocumentItemID" : "x.SourceDocumentItemID";
+                sql = "SELECT i.DocumentItemID AS Item, i.ProductID, ISNULL(p.ProductKey,'') AS Clave, i.Description AS Descr, ISNULL(i.Unit,'') AS Unidad, " +
+                      "i.Quantity - ISNULL((SELECT SUM(x.Quantity) FROM docDocumentItem x JOIN docDocument xd ON xd.DocumentID = x.DocumentID WHERE x.DeletedOn IS NULL AND xd.DeletedOn IS NULL AND xd.CancelledOn IS NULL " +
+                      "  AND " + col + " = i.DocumentItemID AND xd.ModuleID = " + mDer + "), 0) AS Pend, ISNULL(i.UnitPrice,0) AS Precio, ISNULL(i.DiscountPerc,0) AS Descuento, ISNULL(i.TaxTypeID,0) AS Imp " +
+                      "FROM docDocumentItem i LEFT JOIN orgProduct p ON p.ProductID = i.ProductID WHERE i.DocumentID = " + id + " AND i.DeletedOn IS NULL AND i.ProductID > 0 ORDER BY i.DocumentItemID";
+            }
+            var items = new List<Dictionary<string, object>>();
+            foreach (var p in ctx.Query(sql))
+            {
+                double pend = D(p["Pend"]);
+                if (pend <= 0.00001) continue;
+                items.Add(new Dictionary<string, object> { ["origenItem"] = L(p["Item"]), ["id"] = I(p["ProductID"]), ["clave"] = S(p["Clave"]), ["nombre"] = S(p["Descr"]),
+                    ["unidad"] = S(p["Unidad"]), ["cant"] = pend, ["precio"] = D(p["Precio"]), ["desc"] = Math.Round(D(p["Descuento"]) * 100.0, 4), ["imp"] = I(p["Imp"]) });
+            }
+            porTipo[(string)t["clave"]] = items;
+        }
+        res.Add(new Dictionary<string, object> { ["id"] = id, ["modulo"] = mod, ["folio"] = (S(d["FolioPrefix"]) + S(d["Folio"])).Trim(), ["entidad"] = I(d["BusinessEntityID"]),
+            ["entidadNombre"] = S(d["Entidad"]), ["almacen"] = I(d["DepotID"]), ["fecha"] = Nulo(d["DateDocument"]) ? "" : Convert.ToDateTime(d["DateDocument"], ci).ToString("yyyy-MM-dd"), ["total"] = D(d["Total"]), ["partidasPor"] = porTipo });
+    }
+    return res;
+}
+
+// ---------- Consultas en vivo (las pide la ventana mientras se captura) ----------
+// Documentos que sirven de origen para el tipo elegido y que pertenecen a esa persona: los 40 más recientes del módulo de origen con partidas que aún faltan por surtir.
+List<Dictionary<string, object>> PendientesDe(long entidad, string claveTipo)
+{
+    if (!tipoPor.ContainsKey(claveTipo) || entidad <= 0) return new List<Dictionary<string, object>>();
+    int mOrigen = (int)tipoPor[claveTipo]["origen"]; if (mOrigen == 0) return new List<Dictionary<string, object>>();
+    var ids = ctx.Query("SELECT TOP 40 DocumentID FROM docDocument WHERE ModuleID = " + mOrigen + " AND BusinessEntityID = " + entidad + " AND OwnedBusinessEntityID = " + empresa +
+        " AND DeletedOn IS NULL AND CancelledOn IS NULL ORDER BY DateDocument DESC, DocumentID DESC").Select(r => L(r["DocumentID"])).ToList();
+    return Origenes(ids).Where(o => ((List<Dictionary<string, object>>)((Dictionary<string, object>)o["partidasPor"])[claveTipo]).Count > 0).ToList();
+}
+// Los últimos documentos de esa persona (cualquier módulo), para tener contexto antes de capturar
+List<Dictionary<string, object>> UltimosDe(long entidad)
+{
+    return ctx.Query("SELECT TOP 6 d.DocumentID, d.ModuleID, ISNULL(m.ModuleName,'') AS Modulo, d.FolioPrefix, d.Folio, d.DateDocument, ISNULL(d.Total,0) AS Total, ISNULL(d.Balance,0) AS Saldo FROM docDocument d " +
+        "LEFT JOIN engModule m ON m.ModuleID = d.ModuleID WHERE d.BusinessEntityID = " + entidad + " AND d.OwnedBusinessEntityID = " + empresa + " AND d.DeletedOn IS NULL AND d.CancelledOn IS NULL ORDER BY d.DateDocument DESC, d.DocumentID DESC")
+        .Select(r => new Dictionary<string, object> { ["id"] = L(r["DocumentID"]), ["modulo"] = I(r["ModuleID"]), ["tipo"] = S(r["Modulo"]), ["folio"] = (S(r["FolioPrefix"]) + S(r["Folio"])).Trim(),
+            ["fecha"] = Nulo(r["DateDocument"]) ? "" : Convert.ToDateTime(r["DateDocument"], ci).ToString("yyyy-MM-dd"), ["total"] = D(r["Total"]), ["saldo"] = D(r["Saldo"]) }).ToList();
+}
+
+// ---------- Inteligencia de una persona (la pide la ventana HTML al elegirla) ----------
+// Facturado (o comprado) por mes en los últimos 12 meses, los productos que más maneja con su último precio, los días promedio que tarda en pagar y el último
+// documento de ese tipo con sus partidas (para «Repetir último»). Todo sale de Comercial en ese momento; nada se guarda.
+Dictionary<string, object> InteligenciaDe(long entidad, string claveTipo)
+{
+    var res = new Dictionary<string, object>();
+    if (!tipoPor.ContainsKey(claveTipo) || entidad <= 0) return res;
+    var t = tipoPor[claveTipo]; string lado = (string)t["lado"];
+    int modFact = (int)TIPOS.First(x => (string)x["lado"] == lado && ((string)x["clave"] == "factura_cliente" || (string)x["clave"] == "factura_compra"))["modulo"];
+    string quien = " d.BusinessEntityID = " + entidad + " AND d.OwnedBusinessEntityID = " + empresa + " AND d.DeletedOn IS NULL AND d.CancelledOn IS NULL";
+    var porMes = new Dictionary<string, double[]>();
+    foreach (var r in ctx.Query("SELECT CONVERT(CHAR(7), d.DateDocument, 120) AS mes, SUM(ISNULL(d.Total,0)) AS total, COUNT(*) AS n FROM docDocument d WHERE" + quien + " AND d.ModuleID = " + modFact +
+        " AND d.DateDocument >= DATEADD(MONTH, -11, DATEFROMPARTS(YEAR(GETDATE()), MONTH(GETDATE()), 1)) GROUP BY CONVERT(CHAR(7), d.DateDocument, 120)"))
+        porMes[S(r["mes"])] = new[] { D(r["total"]), D(r["n"]) };
+    var meses = new List<Dictionary<string, object>>(); double total12 = 0; int docs12 = 0; var hoy = DateTime.Today;
+    for (int i = 11; i >= 0; i--)
+    {
+        var m = new DateTime(hoy.Year, hoy.Month, 1).AddMonths(-i); string k = m.ToString("yyyy-MM", ci); double[] v; if (!porMes.TryGetValue(k, out v)) v = new double[] { 0, 0 };
+        meses.Add(new Dictionary<string, object> { ["mes"] = k, ["total"] = Math.Round(v[0], 2), ["n"] = (int)v[1] }); total12 += v[0]; docs12 += (int)v[1];
+    }
+    res["meses"] = meses; res["total12"] = Math.Round(total12, 2); res["docs12"] = docs12; res["ticket"] = docs12 > 0 ? Math.Round(total12 / docs12, 2) : 0.0;
+    string ultimo = "SELECT TOP 1 i2.{0} FROM docDocumentItem i2 JOIN docDocument d2 ON d2.DocumentID = i2.DocumentID WHERE d2.BusinessEntityID = " + entidad + " AND d2.ModuleID = " + modFact +
+        " AND i2.ProductID = i.ProductID AND i2.DeletedOn IS NULL AND d2.DeletedOn IS NULL AND d2.CancelledOn IS NULL ORDER BY d2.DateDocument DESC, i2.DocumentItemID DESC";
+    var top = ctx.Query("SELECT TOP 10 i.ProductID AS id, MAX(ISNULL(p.ProductKey,'')) AS clave, MAX(ISNULL(p.ProductName, i.Description)) AS nombre, COUNT(DISTINCT d.DocumentID) AS veces, SUM(i.Quantity) AS cant, MAX(d.DateDocument) AS ult, (" +
+        string.Format(ultimo, "UnitPrice") + ") AS precio, (" + string.Format(ultimo, "DiscountPerc") + ") AS descto FROM docDocumentItem i JOIN docDocument d ON d.DocumentID = i.DocumentID LEFT JOIN orgProduct p ON p.ProductID = i.ProductID WHERE" + quien +
+        " AND d.ModuleID = " + modFact + " AND i.DeletedOn IS NULL AND i.ProductID > 0 GROUP BY i.ProductID ORDER BY COUNT(DISTINCT d.DocumentID) DESC, MAX(d.DateDocument) DESC")
+        .Select(r => new Dictionary<string, object> { ["id"] = I(r["id"]), ["clave"] = S(r["clave"]), ["nombre"] = S(r["nombre"]), ["veces"] = I(r["veces"]), ["cant"] = D(r["cant"]), ["ult"] = Nulo(r["ult"]) ? "" : Convert.ToDateTime(r["ult"], ci).ToString("yyyy-MM-dd"),
+            ["precio"] = D(r["precio"]), ["desc"] = Math.Round(D(r["descto"]) * 100.0, 4) }).ToList();
+    res["top"] = top;
+    object dias = ctx.Scalar("SELECT AVG(CAST(DATEDIFF(DAY, d.DateDocument, p.DateOperation) AS float)) FROM docDocumentPayment p JOIN docDocument d ON d.DocumentID = p.DocumentID WHERE" + quien + " AND d.ModuleID = " + modFact + " AND p.DeletedOn IS NULL");
+    res["diasPago"] = Nulo(dias) ? (object)null : Math.Round(D(dias), 1);
+    var ud = ctx.Query("SELECT TOP 1 d.DocumentID, d.FolioPrefix, d.Folio, d.DateDocument FROM docDocument d WHERE" + quien + " AND d.ModuleID = " + (int)t["modulo"] + " ORDER BY d.DateDocument DESC, d.DocumentID DESC");
+    if (ud.Count > 0)
+    {
+        long idd = L(ud[0]["DocumentID"]);
+        var ps = ctx.Query("SELECT ProductID, Quantity, UnitPrice, DiscountPerc, TaxTypeID FROM docDocumentItem WHERE DocumentID = " + idd + " AND DeletedOn IS NULL AND ProductID > 0 ORDER BY LineNumber")
+            .Select(r => new Dictionary<string, object> { ["id"] = I(r["ProductID"]), ["cant"] = D(r["Quantity"]), ["precio"] = D(r["UnitPrice"]), ["desc"] = Math.Round(D(r["DiscountPerc"]) * 100.0, 4), ["imp"] = I(r["TaxTypeID"]) }).ToList();
+        res["ultimo"] = new Dictionary<string, object> { ["id"] = idd, ["folio"] = (S(ud[0]["FolioPrefix"]) + S(ud[0]["Folio"])).Trim(), ["fecha"] = Nulo(ud[0]["DateDocument"]) ? "" : Convert.ToDateTime(ud[0]["DateDocument"], ci).ToString("yyyy-MM-dd"), ["partidas"] = ps };
+    }
+    else res["ultimo"] = null;
+    return res;
+}
+
+// ---------- Agenda de pago ----------
+// NuevoDocumento deja una parcialidad «de relleno» con importe 0; después de guardar hay que rehacerla con el total real y la condición de pago elegida.
+// Cada renglón de engPaymentTermDetail vence en (fecha + PaymentUnit × días del periodo) y lleva su porcentaje; el último absorbe el redondeo.
+void ArmarAgenda(int doc, int condicion, DateTime fecha)
+{
+    double total = D(ctx.Scalar("SELECT Total FROM docDocument WHERE DocumentID=" + doc));
+    var det = ctx.Query("SELECT d.PaymentPerc, d.PaymentUnit, ISNULL(p.Dias,1) AS Dias, ISNULL(d.ForceEndOfMonth,0) AS FinMes FROM engPaymentTermDetail d " +
+        "LEFT JOIN vwcboPaymentTermDays p ON p.PaymentPeriodID = d.PaymentPeriodID WHERE d.PaymentTermID = " + condicion + " ORDER BY d.PaymentTermDetailID");
+    if (det.Count == 0) return;
+    ctx.NonQuery("UPDATE docDocumentPaymentAgenda SET DeletedOn=GETDATE(), DeletedBy=" + ctx.erp.UserId + " WHERE DeletedOn IS NULL AND DocumentID=" + doc);
+    double acumulado = 0; int n = 0;
+    foreach (var d in det)
+    {
+        n++;
+        DateTime vence = fecha.AddDays(D(d["PaymentUnit"]) * D(d["Dias"]));
+        if (I(d["FinMes"]) == 1) vence = new DateTime(vence.Year, vence.Month, DateTime.DaysInMonth(vence.Year, vence.Month));
+        double perc = D(d["PaymentPerc"]);
+        double monto = n == det.Count ? Math.Round(total - acumulado, 2) : Math.Round(total * perc / 100.0, 2);
+        acumulado += monto;
+        ctx.NonQuery("INSERT INTO docDocumentPaymentAgenda (DocumentID, DatePayment, TotalPerc, Amount, PartialityNumber, CreatedOn, CreatedBy) VALUES (" + doc + ", '" +
+            vence.ToString("yyyyMMdd") + "', " + Num(perc) + ", " + Num(monto) + ", " + n + ", GETDATE(), " + ctx.erp.UserId + ")");
+    }
+}
+
+// ---------- Crear el documento ----------
+// «spec»: tipo, almacen, entidad, condicion, fecha (yyyy-MM-dd), entrega (yyyy-MM-dd), titulo, comentarios, origenes [ids], partidas [{id, cant, precio, desc (0-100), imp, origenItem}]
+//   y, opcionales: moneda (id), tc (tipo de cambio), centro (id del centro de costo), uso / forma / metodo (claves SAT; solo la factura de cliente)
+// Regresa el DocumentID. Si algo no es válido lanza una excepción con un mensaje que se le puede mostrar a la persona.
+long CrearDocumento(Dictionary<string, object> spec)
+{
+    string clave = S(spec["tipo"]);
+    if (!tipoPor.ContainsKey(clave)) throw new Exception("Tipo de documento desconocido: " + clave);
+    var t = tipoPor[clave];
+    int modulo = (int)t["modulo"]; string vinculo = (string)t["vinculo"]; bool venta = (string)t["precio"] == "venta";
+    int almacen = I(spec["almacen"]), entidad = I(spec["entidad"]);
+    if (almacen <= 0) throw new Exception("Elige el almacén.");
+    if (entidad <= 0) throw new Exception("Elige el " + ((string)t["lado"] == "C" ? "cliente" : "proveedor") + ".");
+    var partidas = ((System.Collections.IEnumerable)spec["partidas"]).Cast<object>().Select(o => (Dictionary<string, object>)o).ToList();
+    if (partidas.Count == 0) throw new Exception("Agrega al menos una partida.");
+    int n = 0;
+    foreach (var p in partidas)
+    {
+        n++;
+        if (I(p["id"]) <= 0) throw new Exception("La partida " + n + " no tiene producto.");
+        if (D(p["cant"]) <= 0) throw new Exception("La partida " + n + " debe tener cantidad mayor a cero.");
+        if (D(p["precio"]) < 0) throw new Exception("La partida " + n + " tiene precio negativo.");
+        double dsc = D(p["desc"]); if (dsc < 0 || dsc > 100) throw new Exception("El descuento de la partida " + n + " debe estar entre 0 y 100.");
+    }
+    // Controles previos: nada se escribe en Comercial hasta que todo esto pasa (un documento a medias es peor que un error claro)
+    string lado = (string)t["lado"];
+    if (I(ctx.Scalar("SELECT COUNT(*) AS n FROM orgDepot WHERE DepotID = " + almacen + " AND DeletedOn IS NULL AND OwnedBusinessEntityID = " + empresa)) == 0) throw new Exception("El almacén elegido no existe en esta empresa.");
+    if (I(ctx.Scalar("SELECT COUNT(*) AS n FROM " + (lado == "C" ? "orgCustomer" : "orgSupplier") + " x JOIN orgBusinessEntity be ON be.BusinessEntityID = x.BusinessEntityID WHERE x.BusinessEntityID = " + entidad + " AND x.DeletedOn IS NULL AND be.DeletedOn IS NULL")) == 0)
+        throw new Exception("El " + (lado == "C" ? "cliente" : "proveedor") + " elegido no existe o está eliminado.");
+    var idsProd = partidas.Select(p => I(p["id"])).Distinct().ToList();
+    if (I(ctx.Scalar("SELECT COUNT(*) AS n FROM orgProduct WHERE DeletedOn IS NULL AND ProductID IN (" + string.Join(",", idsProd) + ")")) != idsProd.Count) throw new Exception("Hay partidas con un producto que ya no existe o fue eliminado.");
+    DateTime fDoc = DateTime.Today; string fTxt = S(spec.ContainsKey("fecha") ? spec["fecha"] : "");
+    if (fTxt.Length >= 10 && !DateTime.TryParse(fTxt.Substring(0, 10), ci, DateTimeStyles.None, out fDoc)) throw new Exception("La fecha del documento no es válida.");
+    string eTxt = S(spec.ContainsKey("entrega") ? spec["entrega"] : "");
+    if ((bool)t["entrega"] && eTxt.Length >= 10) { DateTime fEnt; if (!DateTime.TryParse(eTxt.Substring(0, 10), ci, DateTimeStyles.None, out fEnt)) throw new Exception("La fecha de entrega no es válida."); if (fEnt.Date < fDoc.Date) throw new Exception("La fecha de entrega no puede ser anterior a la fecha del documento."); }
+    if ((bool)t["condicion"] && I(ctx.Scalar("SELECT COUNT(*) AS n FROM engPaymentTerm WHERE DeletedOn IS NULL AND PaymentTermID = " + I(spec["condicion"]) + " AND " + (lado == "C" ? "Sales" : "Buys") + " = 1")) == 0)
+        throw new Exception("Elige una condición de pago válida para " + (lado == "C" ? "ventas" : "compras") + ".");
+    int monedaSel = spec.ContainsKey("moneda") ? I(spec["moneda"]) : 0; double tcSel = spec.ContainsKey("tc") ? D(spec["tc"]) : 0; string simboloMon = "MXN";
+    if (monedaSel > 0)
+    {
+        simboloMon = S(ctx.Scalar("SELECT IntlSymbol FROM vwLBSCurrencyList WHERE CurrencyID = " + monedaSel));
+        if (simboloMon == "") throw new Exception("La moneda elegida no existe.");
+        if (simboloMon != "MXN" && !(tcSel > 0)) throw new Exception("Captura el tipo de cambio de " + simboloMon + " (mayor a cero).");
+    }
+    var origenes = spec.ContainsKey("origenes") && spec["origenes"] != null ? ((System.Collections.IEnumerable)spec["origenes"]).Cast<object>().Select(o => L(o)).Where(x => x > 0).ToList() : new List<long>();
+    if (vinculo == "" && origenes.Count > 0) origenes.Clear();
+
+    int doc = ctx.erp.NuevoDocumento(modulo, almacen, entidad);
+    if (doc <= 0 || !string.IsNullOrEmpty(ctx.erp.LastError)) throw new Exception("No se pudo crear el documento: " + ctx.erp.LastError);
+
+    try
+    {
+    // Encabezado: perfil del módulo + lo que capturó la persona
+    int centro = spec.ContainsKey("centro") ? I(spec["centro"]) : 0;
+    var set = new List<string> { (string)t["perfil"], "CampaignID=NULL", "CostCenterID=" + (centro > 0 ? centro.ToString(ci) : "NULL"), "ProjectID=NULL" };
+    int moneda = spec.ContainsKey("moneda") ? I(spec["moneda"]) : 0; double tc = spec.ContainsKey("tc") ? D(spec["tc"]) : 0;
+    if (moneda > 0) set.Add("CurrencyID=" + moneda + ", Rate=" + Num(simboloMon == "MXN" ? 1 : tc));          // en pesos el tipo de cambio siempre es 1
+    if ((bool)t["condicion"]) set.Add("PaymentTermID=" + I(spec["condicion"]));
+    string fecha = S(spec.ContainsKey("fecha") ? spec["fecha"] : ""); if (fecha.Length >= 10) set.Add("DateDocument='" + Sq(fecha.Substring(0, 10).Replace("-", "")) + "'");
+    string entrega = S(spec.ContainsKey("entrega") ? spec["entrega"] : ""); if ((bool)t["entrega"] && entrega.Length >= 10) set.Add("DateDelivery='" + Sq(entrega.Substring(0, 10).Replace("-", "")) + "', DateDocDelivery='" + Sq(entrega.Substring(0, 10).Replace("-", "")) + "'");
+    string titulo = S(spec.ContainsKey("titulo") ? spec["titulo"] : ""); if (titulo != "") set.Add("Title=N'" + Sq(titulo) + "'");
+    string coment = S(spec.ContainsKey("comentarios") ? spec["comentarios"] : ""); if (coment != "") set.Add("Comments=N'" + Sq(coment) + "'");
+    if (origenes.Count > 0) set.Add("SourceDocumentID=" + origenes[0]);          // el sistema solo guarda UN origen en el encabezado; cada partida liga el suyo
+    ctx.NonQuery("UPDATE docDocument SET " + string.Join(", ", set) + " WHERE DocumentID=" + doc);
+
+    foreach (var p in partidas)
+    {
+        int pid = I(p["id"]); double cant = D(p["cant"]), precio = D(p["precio"]); int imp = I(p["imp"]); long origenItem = p.ContainsKey("origenItem") ? L(p["origenItem"]) : 0;
+        // Costo: compra → el precio pactado; remisión → costo promedio del producto; el resto de ventas no lleva costo
+        double costo = -1;
+        if (!venta) costo = precio;
+        else if (modulo == 157) costo = D(ctx.Scalar("SELECT ISNULL(MAX(TOT_Cost),0) FROM orgProductCostComercial WHERE ProductID=" + pid + " AND DepotID=" + almacen));
+        int item = ctx.erp.AgregarArticulo(doc, pid, cant, precio, costo, imp > 0 ? imp : -1, D(p["desc"]) / 100.0, vinculo == "entrega" ? (int)origenItem : 0);
+        if (!string.IsNullOrEmpty(ctx.erp.LastError)) throw new Exception("No se pudo agregar la partida de «" + S(p.ContainsKey("nombre") ? p["nombre"] : pid) + "»: " + ctx.erp.LastError);
+        if (vinculo == "partida" && origenItem > 0) ctx.NonQuery("UPDATE docDocumentItem SET SourceDocumentItemID=" + origenItem + " WHERE DocumentItemID=" + item);
+    }
+    ctx.erp.RecalcCompleto(doc);
+    // ¿Mueve o compromete inventario? Lo decide el módulo (StockAffectation ≠ 0), no el tipo de documento
+    if (I(ctx.Scalar("SELECT ISNULL(MAX(TRY_CONVERT(int, Value)),0) FROM engModuleParameter WHERE ParameterKey='StockAffectation' AND ModuleID=" + modulo)) != 0)
+    {
+        ctx.erp.AffectStockNEW(doc);
+        if (!string.IsNullOrEmpty(ctx.erp.LastError)) throw new Exception("AffectStockNEW: " + ctx.erp.LastError);
+    }
+    ctx.erp.Save(doc);
+    if (!string.IsNullOrEmpty(ctx.erp.LastError)) throw new Exception("Save: " + ctx.erp.LastError);
+    if (LlevaCfdi(clave))                                             // datos del comprobante: el motor deja la fila de docDocumentCFD con valores por omisión (G03 / PPD / 99)
+    {
+        var cf = new List<string>();
+        string uso = S(spec.ContainsKey("uso") ? spec["uso"] : ""), forma = S(spec.ContainsKey("forma") ? spec["forma"] : ""), metodo = S(spec.ContainsKey("metodo") ? spec["metodo"] : "");
+        if (uso != "") cf.Add("ReceptorUsoCFDI=N'" + Sq(uso) + "'");
+        if (forma != "") cf.Add("FormaPago=N'" + Sq(forma) + "'");
+        if (metodo != "") cf.Add("MetodoPago=N'" + Sq(metodo) + "'");
+        if (cf.Count > 0) ctx.NonQuery("UPDATE docDocumentCFD SET " + string.Join(", ", cf) + " WHERE DocumentID=" + doc);
+    }
+    if ((bool)t["condicion"])
+    {
+        DateTime fechaBase = DateTime.Today; if (fecha.Length >= 10) DateTime.TryParse(fecha.Substring(0, 10), ci, DateTimeStyles.None, out fechaBase);
+        ArmarAgenda(doc, I(spec["condicion"]), fechaBase);                                                   // agenda de pago con los montos reales
+        try { ctx.erp.UpdateDocumentPaidInfo(doc); } catch { }                                                // saldo y balance
+    }
+    if (vinculo != "") { try { ctx.erp.UpdateStatusDelivery(doc); } catch { } }                       // estado de entrega del documento de origen
+    return doc;
+    }
+    catch (Exception ex)
+    {
+        // El documento ya existe como borrador: se avisa su número para que no quede perdido
+        throw new Exception(ex.Message + "\n\nQuedó un documento incompleto (id " + doc + "): elimínalo o cancélalo desde Comercial.");
+    }
+}
+
+// ---------- Qué documentos seleccionados sirven de origen ----------
+string[] CLAVES = TIPOS.Select(t => (string)t["clave"]).ToArray();
+var seleccion = new List<long>();
+try { var sel = ctx.GetSelectedIds(); if (sel != null) seleccion.AddRange(sel.Select(x => (long)x)); } catch { }
+
+// ---------- Pruebas automáticas (sin ventanas): BROSLMV_DOC_TEST = JSON con el «spec» de un documento; el resultado va al archivo BROSLMV_DOC_OUT ----------
+string modoPrueba = Environment.GetEnvironmentVariable("BROSLMV_DOC_TEST");
+if (!string.IsNullOrEmpty(modoPrueba))
+{
+    var spec = ser.Deserialize<Dictionary<string, object>>(modoPrueba);
+    if (spec.ContainsKey("seleccion")) seleccion = ((System.Collections.IEnumerable)spec["seleccion"]).Cast<object>().Select(o => L(o)).ToList();
+    string resultado;
+    if (spec.ContainsKey("pendientes") && (bool)spec["pendientes"]) resultado = ser.Serialize(Origenes(seleccion));
+    else if (spec.ContainsKey("catalogo") && (bool)spec["catalogo"]) resultado = ser.Serialize(Catalogos(CLAVES));
+    else if (spec.ContainsKey("pendientesDe")) resultado = ser.Serialize(PendientesDe(L(spec["entidad"]), S(spec["tipo"])));
+    else if (spec.ContainsKey("ultimos")) resultado = ser.Serialize(UltimosDe(L(spec["entidad"])));
+    else if (spec.ContainsKey("inteligencia")) resultado = ser.Serialize(InteligenciaDe(L(spec["entidad"]), S(spec["tipo"])));
+    else
+    {
+        try { resultado = "DOC " + CrearDocumento(spec); }
+        catch (Exception ex) { resultado = "ERROR " + ex.Message; }
+    }
+    string salidaPrueba = Environment.GetEnvironmentVariable("BROSLMV_DOC_OUT");
+    if (!string.IsNullOrEmpty(salidaPrueba)) System.IO.File.WriteAllText(salidaPrueba, resultado, new System.Text.UTF8Encoding(false));
+    return resultado;
+}
+
+// ===================================================================================================================================
+// VENTANA (Windows Forms, NO modal: Show, nunca ShowDialog → se puede minimizar y seguir trabajando en Comercial).
+// Diseño de «documento de Comercial»: cinta oscura con las acciones y la información del documento (fecha, serie, folio, entrega), grupos numerados
+// con una etiqueta arriba de cada campo (nada se encima ni se corta), y las partidas con captura rápida + tabla editable.
+//   1 · Cliente / proveedor (búsqueda por nombre o RFC, saldo, crédito) · 2 · Almacén, centro de costo y moneda con tipo de cambio ·
+//   3 · Datos fiscales del CFDI (uso, forma y método de pago; solo la factura de cliente) · 4 · Documento de origen (si el tipo parte de otro) ·
+//   Partidas · Comentarios · Totales con importe en letra.
+// Los manejadores llevan try/catch porque, en modeless, el script «ya terminó» cuando se hace clic. Al guardar SIEMPRE se abre el documento nativo de Comercial.
+// ===================================================================================================================================
+class Opcion { public int Id { get; set; } public string Nombre { get; set; } public string Extra { get; set; } public override string ToString() => Nombre; }
+class Fila { public int Id; public string Clave = "", Nombre = "", Unidad = ""; public double Cant = 1, Max = 0, Precio, Desc; public int Imp; public long OrigenItem; public long Origen; public bool Auto; }
+class Pastilla { public string Titulo, Valor; public Color Color; }
+
+var catalogo = Catalogos(CLAVES);
+var origenes = Origenes(seleccion);
+Func<string, List<Dictionary<string, object>>> cat = k => (List<Dictionary<string, object>>)catalogo[k];
+var impuestos = cat("impuestos").Select(i => new Opcion { Id = I(i["id"]), Nombre = S(i["nombre"]), Extra = S(i["perc"]) }).ToList();
+var percImp = cat("impuestos").ToDictionary(i => I(i["id"]), i => D(i["perc"]));
+var productos = cat("productos");
+var monedas = cat("monedas");
+var existencias = (Dictionary<string, object>)catalogo["existencias"];
+var folios = (Dictionary<string, object>)catalogo["folios"];
+var filas = new List<Fila>();
+var origenSel = new List<long>();
+var pendientes = new List<Dictionary<string, object>>();
+var pastillas = new List<Pastilla>();
+Dictionary<string, object> entSel = null, prodSel = null;
+bool guardando = false, suspender = false, metodoManual = false, verG3 = true, verG4 = false;          // Control.Visible miente hasta que la ventana se muestra: se llevan banderas propias
+int tipoIdx = 0;
+string quienSoy = "", nombreEmpresa = "";
+try { quienSoy = S(ctx.Scalar("SELECT TOP 1 ISNULL(UserName,'') FROM engUser WHERE UserID = " + ctx.erp.UserId)); } catch { }
+try { nombreEmpresa = S(ctx.Scalar("SELECT TOP 1 ISNULL(CommercialName, OfficialName) FROM orgBusinessEntity WHERE BusinessEntityID = " + empresa)); } catch { }
+
+// ---------- diseño ----------
+var C_BG = Color.FromArgb(241, 245, 249); var C_LINE = Color.FromArgb(203, 213, 225); var C_TXT = Color.FromArgb(30, 41, 59); var C_MUTED = Color.FromArgb(100, 116, 139);
+var C_HEAD = Color.FromArgb(248, 250, 252); var C_SEL = Color.FromArgb(238, 242, 255); var C_RIB = Color.FromArgb(51, 65, 85); var C_RIB_TX = Color.FromArgb(226, 232, 240); var C_RIB_MU = Color.FromArgb(148, 163, 184);
+var C_VENTA = Color.FromArgb(37, 99, 235); var C_COMPRA = Color.FromArgb(15, 118, 110); var C_ROJO = Color.FromArgb(200, 40, 40); var C_AMBAR = Color.FromArgb(180, 83, 9); var C_VERDE = Color.FromArgb(22, 128, 59);
+var F_BASE = new Font("Segoe UI", 9f); var F_B = new Font("Segoe UI", 9f, FontStyle.Bold); var F_H2 = new Font("Segoe UI", 9.5f, FontStyle.Bold); var F_SM = new Font("Segoe UI", 8.5f);
+var F_ICON = new Font("Segoe UI Emoji", 20f); var F_TOT = new Font("Segoe UI Semibold", 18f); var F_VAL = new Font("Segoe UI Semibold", 11f); var F_ITAL = new Font("Segoe UI", 9f, FontStyle.Italic);
+
+var frm = new Form { Text = "Crear documento · BrosLMV", ClientSize = new Size(1200, 900), MinimumSize = new Size(1160, 820), StartPosition = FormStartPosition.CenterScreen, BackColor = C_BG, Font = F_BASE, KeyPreview = true };
+void Seguro(Action a) { try { a(); } catch (Exception ex) { guardando = false; MessageBox.Show(ex.Message, "Crear documento", MessageBoxButtons.OK, MessageBoxIcon.Warning); } }
+Dictionary<string, object> TipoActual() => TIPOS[tipoIdx];
+bool EsVenta() => (string)TipoActual()["lado"] == "C";
+bool ConCfdi() => LlevaCfdi((string)TipoActual()["clave"]);
+Color Acento() => EsVenta() ? C_VENTA : C_COMPRA;
+
+// controles declarados de antemano (los manejadores de abajo los usan antes de que se construyan)
+Panel ribbon = null, info = null, pTipos = null, pPie = null, g1 = null, g2 = null, g3 = null, g4 = null, g5 = null, g6 = null, g7 = null, pChips = null, btnGuardar = null;
+Label lblRibTitulo = null, lblEntregaEt = null, lblOrigenEst = null, lblNumPart = null, lblSub = null, lblDes = null, lblImp = null, lblTot = null, lblTotEt = null, lblLetra = null, lblPie = null, lblAvisos = null, lblToast = null, lblHint = null;
+DateTimePicker dtFecha = null, dtEntrega = null;
+TextBox txtSerie = null, txtFolio = null, txtEnt = null, txtRfc = null, txtProd = null, txtTitulo = null, txtComent = null;
+ComboBox cmbCond = null, cmbAlm = null, cmbCC = null, cmbMon = null, cmbUso = null, cmbForma = null, cmbMetodo = null, cmbImp = null;
+NumericUpDown nudTC = null, nudCant = null, nudPrecio = null, nudDesc = null;
+CheckedListBox clbOrigen = null; DataGridView grid = null; ListBox lstEnt = null, lstProd = null;
+var btnsTipo = new List<Button>(); var botonesCinta = new List<Panel>();
+
+// ---------- piezas de construcción ----------
+Panel Grupo(Func<string> titulo)
+{
+    var p = new Panel { BackColor = Color.White, Size = new Size(600, 120) };
+    p.Paint += (s, e) =>
+    {
+        var g = e.Graphics; using (var pen = new Pen(C_LINE)) g.DrawRectangle(pen, 0, 0, p.Width - 1, p.Height - 1);
+        using (var b = new SolidBrush(C_HEAD)) g.FillRectangle(b, 1, 1, p.Width - 2, 27); using (var pen = new Pen(C_LINE)) g.DrawLine(pen, 0, 28, p.Width, 28);
+        using (var b = new SolidBrush(Acento())) g.FillRectangle(b, 1, 1, 4, 27);
+        using (var b = new SolidBrush(C_TXT)) g.DrawString(titulo(), F_H2, b, 14, 5);
+    };
+    return p;
+}
+Label Et(Control padre, string t, int x, int y) { var l = new Label { Text = t, Location = new Point(x, y), AutoSize = true, ForeColor = C_MUTED, Font = F_SM, BackColor = Color.Transparent }; padre.Controls.Add(l); return l; }
+TextBox Cuadro(Control padre, string etiqueta, int x, int y, int w, bool soloLectura = false)
+{
+    // Marco de altura fija que dibuja el borde; el TextBox va adentro SIN borde y centrado. Así la altura no depende de cómo calcule Windows la del TextBox
+    // (cambia con el monitor y la escala) y ya no se encima con la etiqueta.
+    if (etiqueta != "") Et(padre, etiqueta, x, y);
+    var marco = new Panel { Location = new Point(x, y + 18), Size = new Size(w, 26), BackColor = soloLectura ? C_HEAD : Color.White };
+    marco.Paint += (s, e) => { using (var pen = new Pen(C_LINE)) e.Graphics.DrawRectangle(pen, 0, 0, marco.Width - 1, marco.Height - 1); };
+    var t = new TextBox { BorderStyle = BorderStyle.None, ReadOnly = soloLectura, BackColor = marco.BackColor, ForeColor = soloLectura ? C_MUTED : C_TXT, Width = w - 14 };
+    t.Location = new Point(7, Math.Max(0, (26 - t.Height) / 2)); t.Tag = marco;
+    marco.Controls.Add(t); padre.Controls.Add(marco); marco.Click += (s, e) => t.Focus();
+    return t;
+}
+Control Caja(TextBox t) { return (t.Tag as Control) ?? t; }
+ComboBox Lista(Control padre, string etiqueta, int x, int y, int w, int anchoMenu = 0)
+{
+    Et(padre, etiqueta, x, y);
+    var c = new ComboBox { Width = w, DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat }; c.Location = new Point(x, y + 18 + Math.Max(0, (26 - c.Height) / 2)); if (anchoMenu > 0) c.DropDownWidth = anchoMenu; padre.Controls.Add(c); return c;
+}
+NumericUpDown Numero(Control padre, string etiqueta, int x, int y, int w, int dec, decimal max)
+{
+    Et(padre, etiqueta, x, y);
+    var n = new NumericUpDown { Width = w, DecimalPlaces = dec, Maximum = max, Minimum = 0, ThousandsSeparator = true, TextAlign = HorizontalAlignment.Right }; n.Location = new Point(x, y + 18 + Math.Max(0, (26 - n.Height) / 2)); padre.Controls.Add(n); return n;
+}
+void PonerPorId(ComboBox c, int id) { for (int i = 0; i < c.Items.Count; i++) if (((Opcion)c.Items[i]).Id == id) { c.SelectedIndex = i; return; } if (c.Items.Count > 0) c.SelectedIndex = 0; }
+void PonerPorClave(ComboBox c, string clave) { for (int i = 0; i < c.Items.Count; i++) if (string.Equals(((Opcion)c.Items[i]).Extra, clave, StringComparison.OrdinalIgnoreCase)) { c.SelectedIndex = i; return; } }
+string ClaveDe(ComboBox c) { var o = c.SelectedItem as Opcion; return o == null ? "" : o.Extra ?? ""; }
+void LlenarSat(ComboBox c, string grupo) { c.Items.Clear(); foreach (var x in cat(grupo)) c.Items.Add(new Opcion { Id = c.Items.Count, Extra = S(x["clave"]), Nombre = S(x["clave"]) + "  ·  " + S(x["nombre"]) }); }
+
+// ---------- cinta superior ----------
+ribbon = new Panel { BackColor = C_RIB, Size = new Size(1176, 100) };
+lblRibTitulo = new Label { Text = "Nuevo documento", Font = F_H2, ForeColor = C_RIB_TX, BackColor = C_RIB, Location = new Point(12, 5), AutoSize = true }; ribbon.Controls.Add(lblRibTitulo);
+int bx = 12;
+Panel Boton(string icono, string texto, string tecla, Color? colorIcono, Action alClic)
+{
+    var p = new Panel { Location = new Point(bx, 26), Size = new Size(84, 68), BackColor = C_RIB, Cursor = Cursors.Hand }; bx += 88;
+    var li = new Label { Text = icono, Font = F_ICON, ForeColor = colorIcono ?? C_RIB_TX, BackColor = C_RIB, AutoSize = false, Size = new Size(84, 34), TextAlign = ContentAlignment.MiddleCenter, Location = new Point(0, 0) };
+    var lt = new Label { Text = texto, Font = F_SM, ForeColor = C_RIB_TX, BackColor = C_RIB, AutoSize = false, Size = new Size(84, 18), TextAlign = ContentAlignment.MiddleCenter, Location = new Point(0, 35) };
+    var lk = new Label { Text = tecla, Font = F_SM, ForeColor = C_RIB_MU, BackColor = C_RIB, AutoSize = false, Size = new Size(84, 15), TextAlign = ContentAlignment.MiddleCenter, Location = new Point(0, 52) };
+    p.Controls.AddRange(new Control[] { li, lt, lk });
+    Action<bool> hover = on => { var c = on ? Color.FromArgb(71, 85, 105) : C_RIB; p.BackColor = c; li.BackColor = c; lt.BackColor = c; lk.BackColor = c; };
+    foreach (Control c in new Control[] { p, li, lt, lk }) { c.MouseEnter += (s, e) => hover(true); c.MouseLeave += (s, e) => hover(false); c.Click += (s, e) => Seguro(alClic); }
+    ribbon.Controls.Add(p); botonesCinta.Add(p); return p;
+}
+void Separador() { ribbon.Controls.Add(new Panel { Location = new Point(bx, 30), Size = new Size(1, 60), BackColor = C_RIB_MU }); bx += 12; }
+btnGuardar = Boton("💾", "Guardar y abrir", "F5", Color.FromArgb(96, 165, 250), () => Crear(false));
+Boton("➕", "Guardar y nuevo", "F6", null, () => Crear(true));
+Boton("❌", "Cancelar", "Esc", Color.FromArgb(248, 113, 113), () => frm.Close());
+Separador();
+Boton("🧹", "Limpiar", "", null, () => Limpiar());
+
+info = new Panel { Size = new Size(430, 92), BackColor = C_RIB }; ribbon.Controls.Add(info);
+info.Paint += (s, e) => { using (var pen = new Pen(C_RIB_MU)) e.Graphics.DrawRectangle(pen, 0, 7, info.Width - 1, info.Height - 11); };
+new Label { Text = "Información del documento", Font = F_SM, ForeColor = C_RIB_MU, BackColor = C_RIB, Location = new Point(10, 0), AutoSize = true }.Parent = info;
+Label EtR(string t, int x, int y) { var l = new Label { Text = t, Font = F_SM, ForeColor = C_RIB_TX, BackColor = C_RIB, Location = new Point(x, y), AutoSize = true }; info.Controls.Add(l); return l; }
+TextBox CajaInfo(int x, int y, int w) { var marco = new Panel { Location = new Point(x, y), Size = new Size(w, 26), BackColor = Color.White }; marco.Paint += (s, e) => { using (var pen = new Pen(C_RIB_MU)) e.Graphics.DrawRectangle(pen, 0, 0, marco.Width - 1, marco.Height - 1); }; var t = new TextBox { BorderStyle = BorderStyle.None, ReadOnly = true, BackColor = Color.White, ForeColor = C_TXT, Width = w - 12 }; t.Location = new Point(6, Math.Max(0, (26 - t.Height) / 2)); marco.Controls.Add(t); info.Controls.Add(marco); return t; }
+EtR("Fecha", 14, 20); dtFecha = new DateTimePicker { Format = DateTimePickerFormat.Short, Width = 118 }; dtFecha.Location = new Point(14, 38 + Math.Max(0, (26 - dtFecha.Height) / 2)); info.Controls.Add(dtFecha);
+EtR("Serie", 146, 20); txtSerie = CajaInfo(146, 38, 64);
+EtR("Folio", 222, 20); txtFolio = CajaInfo(222, 38, 86);
+lblEntregaEt = EtR("Entrega esperada", 320, 20); dtEntrega = new DateTimePicker { Format = DateTimePickerFormat.Short, Width = 100, Value = DateTime.Today.AddDays(7) }; dtEntrega.Location = new Point(320, 38 + Math.Max(0, (26 - dtEntrega.Height) / 2)); info.Controls.Add(dtEntrega);
+EtR("(el folio definitivo lo asigna Comercial al guardar)", 14, 70).ForeColor = C_RIB_MU;
+
+// ---------- tipos de documento ----------
+pTipos = new Panel { BackColor = Color.White, Size = new Size(1176, 40) };
+pTipos.Paint += (s, e) => { using (var pen = new Pen(C_LINE)) e.Graphics.DrawRectangle(pen, 0, 0, pTipos.Width - 1, pTipos.Height - 1); };
+var flTipos = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false, AutoScroll = false, BackColor = Color.White, Padding = new Padding(8, 5, 8, 0) }; pTipos.Controls.Add(flTipos);
+string grupoActual = "";
+for (int i = 0; i < TIPOS.Count; i++)
+{
+    int idx = i; var t = TIPOS[i]; string g = (string)t["lado"] == "C" ? "VENTAS" : "COMPRAS";
+    if (g != grupoActual) { grupoActual = g; flTipos.Controls.Add(new Label { Text = g, Font = new Font("Segoe UI Semibold", 8f), ForeColor = C_MUTED, AutoSize = false, Size = new Size(g.Length * 8 + 18, 28), TextAlign = ContentAlignment.MiddleLeft, Margin = new Padding(6, 0, 2, 0) }); }
+    var b = new Button { Text = (string)t["nombre"], FlatStyle = FlatStyle.Flat, Height = 28, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new Padding(10, 0, 10, 0), Margin = new Padding(3, 0, 3, 0), BackColor = Color.White, ForeColor = C_TXT, Cursor = Cursors.Hand, Font = F_BASE };
+    b.FlatAppearance.BorderColor = C_LINE; b.Click += (s, e) => Seguro(() => CambiarTipo(idx)); btnsTipo.Add(b); flTipos.Controls.Add(b);
+}
+
+// ---------- 1 · persona ----------
+g1 = Grupo(() => NumeroGrupo(g1) + ". " + (EsVenta() ? "Cliente" : "Proveedor"));
+txtEnt = Cuadro(g1, "Buscar por nombre o RFC  (F2)", 14, 34, 320); txtRfc = Cuadro(g1, "RFC", 346, 34, 130, true);
+cmbCond = Lista(g1, "Condición de pago", 488, 34, 118);
+pChips = new Panel { Location = new Point(14, 88), Size = new Size(500, 34), BackColor = Color.White }; g1.Controls.Add(pChips);
+pChips.Paint += (s, e) =>
+{
+    int x = 0; var g = e.Graphics; g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+    foreach (var p in pastillas)
+    {
+        var sz1 = g.MeasureString(p.Titulo, F_SM); var sz2 = g.MeasureString(p.Valor, F_B); int w = (int)Math.Max(sz1.Width, sz2.Width) + 18;
+        using (var b = new SolidBrush(C_HEAD)) g.FillRectangle(b, x, 0, w, 32); using (var pen = new Pen(C_LINE)) g.DrawRectangle(pen, x, 0, w - 1, 31);
+        using (var b = new SolidBrush(C_MUTED)) g.DrawString(p.Titulo, F_SM, b, x + 9, 1); using (var b = new SolidBrush(p.Color)) g.DrawString(p.Valor, F_B, b, x + 9, 15);
+        x += w + 6;
+    }
+};
+var btnHist = new Button { Text = "Historial", Location = new Point(526, 92), Size = new Size(80, 28), FlatStyle = FlatStyle.Flat, BackColor = Color.White, ForeColor = C_TXT, Cursor = Cursors.Hand }; btnHist.FlatAppearance.BorderColor = C_LINE; g1.Controls.Add(btnHist);
+txtRfc.TabStop = false;
+
+// ---------- 2 · almacén, centro de costo y moneda ----------
+g2 = Grupo(() => NumeroGrupo(g2) + ". Almacén, centro de costo y moneda");
+cmbAlm = Lista(g2, "Almacén", 14, 34, 230); cmbCC = Lista(g2, "Centro de costo", 256, 34, 210);
+cmbMon = Lista(g2, "Moneda", 14, 84, 230); nudTC = Numero(g2, "Tipo de cambio", 256, 84, 120, 4, 9999999M);
+foreach (var a in cat("almacenes")) cmbAlm.Items.Add(new Opcion { Id = I(a["id"]), Nombre = S(a["nombre"]) });
+if (cmbAlm.Items.Count > 0) cmbAlm.SelectedIndex = 0;
+cmbCC.Items.Add(new Opcion { Id = 0, Nombre = "(ninguno)" }); foreach (var c in cat("centros")) cmbCC.Items.Add(new Opcion { Id = I(c["id"]), Nombre = S(c["nombre"]) }); cmbCC.SelectedIndex = 0;
+foreach (var m in monedas) cmbMon.Items.Add(new Opcion { Id = I(m["id"]), Nombre = S(m["simbolo"]) + "  ·  " + S(m["nombre"]), Extra = S(m["tc"]) });
+PonerPorId(cmbMon, 3);
+
+// ---------- 3 · datos fiscales (solo la factura de cliente) ----------
+g3 = Grupo(() => NumeroGrupo(g3) + ". Datos fiscales del CFDI");
+cmbUso = Lista(g3, "Uso del CFDI", 14, 34, 410, 640); cmbForma = Lista(g3, "Forma de pago", 436, 34, 330, 520); cmbMetodo = Lista(g3, "Método de pago", 778, 34, 290, 420);
+LlenarSat(cmbUso, "usos"); LlenarSat(cmbForma, "formas"); LlenarSat(cmbMetodo, "metodos"); PonerPorClave(cmbUso, "G03"); PonerPorClave(cmbMetodo, "PUE"); PonerPorClave(cmbForma, "01");
+
+// ---------- 4 · documento de origen ----------
+g4 = Grupo(() => NumeroGrupo(g4) + ". Partir de un documento existente");
+lblOrigenEst = new Label { Location = new Point(330, 7), AutoSize = true, ForeColor = C_MUTED, Font = F_SM, BackColor = C_HEAD }; g4.Controls.Add(lblOrigenEst);
+clbOrigen = new CheckedListBox { Location = new Point(14, 36), Size = new Size(1000, 70), CheckOnClick = true, BorderStyle = BorderStyle.None, BackColor = Color.White }; g4.Controls.Add(clbOrigen);
+
+// ---------- partidas ----------
+g5 = Grupo(() => NumeroGrupo(g5) + ". Partidas");
+txtProd = Cuadro(g5, "Producto: nombre, clave o código de barras  (F3)", 14, 34, 340);
+var btnBuscaProd = new Button { Text = "Ver todos", Location = new Point(360, 52), Size = new Size(80, 26), FlatStyle = FlatStyle.Flat, BackColor = Color.White, ForeColor = C_TXT, Cursor = Cursors.Hand }; btnBuscaProd.FlatAppearance.BorderColor = C_LINE; g5.Controls.Add(btnBuscaProd);
+nudCant = Numero(g5, "Cantidad", 450, 34, 92, 4, 999999999M); nudCant.Value = 1;
+nudPrecio = Numero(g5, "Precio unitario", 554, 34, 118, 2, 999999999M);
+nudDesc = Numero(g5, "Descuento %", 684, 34, 84, 2, 100M);
+cmbImp = Lista(g5, "Impuesto", 780, 34, 170); foreach (var i in impuestos) cmbImp.Items.Add(i); if (cmbImp.Items.Count > 0) { var iva = impuestos.FirstOrDefault(o => Math.Abs(D(o.Extra) - 0.16) < 0.0001); cmbImp.SelectedIndex = iva != null ? impuestos.IndexOf(iva) : 0; }
+var btnAgregar = new Button { Text = "Agregar", Location = new Point(964, 52), Size = new Size(92, 26), FlatStyle = FlatStyle.Flat, ForeColor = Color.White, Cursor = Cursors.Hand, Font = F_B }; btnAgregar.FlatAppearance.BorderSize = 0; g5.Controls.Add(btnAgregar);
+var btnQuitar = new Button { Text = "Quitar", Location = new Point(1062, 52), Size = new Size(80, 26), FlatStyle = FlatStyle.Flat, BackColor = Color.White, ForeColor = C_ROJO, Cursor = Cursors.Hand }; btnQuitar.FlatAppearance.BorderColor = C_LINE; g5.Controls.Add(btnQuitar);
+lblNumPart = new Label { Location = new Point(14, 86), AutoSize = true, ForeColor = C_MUTED, Font = F_SM, Text = "Sin partidas" }; g5.Controls.Add(lblNumPart);
+lblHint = new Label { Location = new Point(420, 86), AutoSize = true, ForeColor = C_MUTED, Font = F_SM, Text = "Escribe el nombre y Enter · escanea el código de barras y Enter agrega directo · edita cantidad, precio, descuento e impuesto en la tabla." }; g5.Controls.Add(lblHint);
+grid = new DataGridView
+{
+    Location = new Point(14, 106), Size = new Size(560, 160), AllowUserToAddRows = false, AllowUserToDeleteRows = false, RowHeadersVisible = false,
+    SelectionMode = DataGridViewSelectionMode.FullRowSelect, MultiSelect = false, BackgroundColor = Color.White, BorderStyle = BorderStyle.FixedSingle, EnableHeadersVisualStyles = false, CellBorderStyle = DataGridViewCellBorderStyle.SingleHorizontal,
+    ColumnHeadersBorderStyle = DataGridViewHeaderBorderStyle.Single, GridColor = Color.FromArgb(230, 235, 242), RowTemplate = { Height = 30 }, AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill
+};
+grid.ColumnHeadersDefaultCellStyle.BackColor = C_HEAD; grid.ColumnHeadersDefaultCellStyle.ForeColor = C_TXT; grid.ColumnHeadersDefaultCellStyle.Font = F_B; grid.ColumnHeadersHeight = 30; grid.ColumnHeadersDefaultCellStyle.SelectionBackColor = C_HEAD; grid.ColumnHeadersDefaultCellStyle.SelectionForeColor = C_TXT;
+grid.DefaultCellStyle.SelectionBackColor = C_SEL; grid.DefaultCellStyle.SelectionForeColor = C_TXT; grid.DefaultCellStyle.Padding = new Padding(4, 0, 4, 0);
+grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Clave", HeaderText = "CLAVE", ReadOnly = true, FillWeight = 12 });
+grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Desc", HeaderText = "DESCRIPCIÓN", ReadOnly = true, FillWeight = 34 });
+grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Exist", HeaderText = "EXIST.", ReadOnly = true, FillWeight = 8 });
+grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Unidad", HeaderText = "U.M.", ReadOnly = true, FillWeight = 6 });
+grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Cant", HeaderText = "CANTIDAD", FillWeight = 9 });
+grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Precio", HeaderText = "PRECIO", FillWeight = 10 });
+grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "DescPerc", HeaderText = "DESC. %", FillWeight = 7 });
+grid.Columns.Add(new DataGridViewComboBoxColumn { Name = "Imp", HeaderText = "IMPUESTO", DataSource = impuestos, DisplayMember = "Nombre", ValueMember = "Id", FillWeight = 13, FlatStyle = FlatStyle.Flat });
+grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Importe", HeaderText = "IMPORTE", ReadOnly = true, FillWeight = 11 });
+foreach (var c in new[] { "Exist", "Cant", "Precio", "DescPerc", "Importe" }) { grid.Columns[c].DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleRight; grid.Columns[c].HeaderCell.Style.Alignment = DataGridViewContentAlignment.MiddleRight; }
+grid.Columns["Importe"].DefaultCellStyle.Font = F_B; grid.Columns["Desc"].DefaultCellStyle.WrapMode = DataGridViewTriState.False;
+g5.Controls.Add(grid);
+
+// ---------- comentarios ----------
+g6 = Grupo(() => "Referencia y comentarios");
+txtTitulo = Cuadro(g6, "Título (opcional)", 14, 34, 190); txtTitulo.MaxLength = 120;
+txtComent = Cuadro(g6, "Comentarios (opcional)", 216, 34, 210); txtComent.MaxLength = 250;
+Et(g6, "Ambos se guardan en el encabezado del documento.", 14, 80);
+// ---------- totales ----------
+g7 = Grupo(() => "Totales");
+Label Total(string cap, int x, out Label val) { Et(g7, cap, x, 34); val = new Label { Text = "0.00", Font = F_VAL, ForeColor = C_TXT, Location = new Point(x, 50), Size = new Size(140, 24), TextAlign = ContentAlignment.MiddleLeft, BackColor = Color.Transparent }; g7.Controls.Add(val); return val; }
+Total("Subtotal", 14, out lblSub); Total("Descuento", 164, out lblDes); Total("Impuestos", 314, out lblImp);
+lblTotEt = new Label { Text = "TOTAL", Font = F_SM, ForeColor = C_MUTED, AutoSize = false, Size = new Size(240, 16), TextAlign = ContentAlignment.MiddleRight, Location = new Point(560, 32) }; g7.Controls.Add(lblTotEt);
+lblTot = new Label { Text = "0.00", Font = F_TOT, AutoSize = false, Size = new Size(240, 36), TextAlign = ContentAlignment.MiddleRight, Location = new Point(560, 46) }; g7.Controls.Add(lblTot);
+lblLetra = new Label { Text = "", Font = F_ITAL, ForeColor = C_MUTED, AutoSize = false, Size = new Size(780, 20), Location = new Point(14, 86), AutoEllipsis = true }; g7.Controls.Add(lblLetra);
+
+// ---------- pie ----------
+pPie = new Panel { BackColor = Color.White, Size = new Size(1200, 40) };
+pPie.Paint += (s, e) => { using (var pen = new Pen(C_LINE)) e.Graphics.DrawLine(pen, 0, 0, pPie.Width, 0); };
+lblPie = new Label { Location = new Point(14, 12), AutoSize = true, ForeColor = C_MUTED, Font = F_BASE }; pPie.Controls.Add(lblPie);
+lblAvisos = new Label { Location = new Point(520, 5), Size = new Size(660, 30), ForeColor = C_AMBAR, Font = F_BASE, TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true }; pPie.Controls.Add(lblAvisos);
+
+lstEnt = new ListBox { Visible = false, Size = new Size(520, 258), BorderStyle = BorderStyle.FixedSingle, DrawMode = DrawMode.OwnerDrawFixed, ItemHeight = 42, IntegralHeight = false };
+lstProd = new ListBox { Visible = false, Size = new Size(640, 294), BorderStyle = BorderStyle.FixedSingle, DrawMode = DrawMode.OwnerDrawFixed, ItemHeight = 42, IntegralHeight = false };
+Action<ListBox, DrawItemEventArgs> dibujaLista = (lb, ev) =>
+{
+    if (ev.Index < 0) return; var o = lb.Items[ev.Index] as Opcion; bool sel = (ev.State & DrawItemState.Selected) == DrawItemState.Selected;
+    using (var b = new SolidBrush(sel ? C_SEL : Color.White)) ev.Graphics.FillRectangle(b, ev.Bounds); if (o == null) return;
+    var sf = new StringFormat { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
+    using (var b = new SolidBrush(C_TXT)) ev.Graphics.DrawString(o.Nombre, F_B, b, new RectangleF(ev.Bounds.Left + 10, ev.Bounds.Top + 4, ev.Bounds.Width - 18, 18), sf);
+    using (var b = new SolidBrush(C_MUTED)) ev.Graphics.DrawString(o.Extra ?? "", F_SM, b, new RectangleF(ev.Bounds.Left + 10, ev.Bounds.Top + 22, ev.Bounds.Width - 18, 16), sf);
+};
+lstEnt.DrawItem += (s, ev) => dibujaLista(lstEnt, ev); lstProd.DrawItem += (s, ev) => dibujaLista(lstProd, ev);
+lblToast = new Label { AutoSize = false, Height = 34, Visible = false, ForeColor = Color.White, BackColor = C_TXT, TextAlign = ContentAlignment.MiddleCenter, Font = F_B };
+var tToast = new System.Windows.Forms.Timer { Interval = 4500 }; tToast.Tick += (s, e) => { lblToast.Visible = false; tToast.Stop(); };
+void Aviso(string m, bool mal = false) { lblToast.Text = m; lblToast.BackColor = mal ? C_ROJO : C_VERDE; lblToast.Width = Math.Min(frm.ClientSize.Width - 80, 900); lblToast.Location = new Point((frm.ClientSize.Width - lblToast.Width) / 2, frm.ClientSize.Height - 96); lblToast.Visible = true; lblToast.BringToFront(); tToast.Stop(); tToast.Start(); }
+
+foreach (var c in new Control[] { ribbon, pTipos, g1, g2, g3, g4, g5, g6, g7, pPie, lstEnt, lstProd, lblToast }) frm.Controls.Add(c);
+
+// ---------- distribución (todo a mano: nada se encima y se ajusta al tamaño de la ventana) ----------
+int NumeroGrupo(Panel g) { int n = 0; foreach (var x in new[] { g1, g2, g3, g4, g5 }) { if ((x == g3 && !verG3) || (x == g4 && !verG4)) continue; n++; if (x == g) return n; } return n; }
+void Distribuir()
+{
+    int W = frm.ClientSize.Width, H = frm.ClientSize.Height, m = 12, w = W - 2 * m;
+    ribbon.SetBounds(m, 10, w, 100); info.Location = new Point(ribbon.Width - info.Width - 10, 6);
+    pTipos.SetBounds(m, 118, w, 40);
+    int y = 166; g1.SetBounds(m, y, 620, 132); g2.SetBounds(m + 632, y, w - 632, 132); y += 140;
+    g3.Visible = verG3; g4.Visible = verG4;
+    if (verG3) { g3.SetBounds(m, y, w, 80); y += 88; }
+    if (verG4) { g4.SetBounds(m, y, w, 116); y += 124; }
+    int yb = H - 40 - 112 - 8;
+    g6.SetBounds(m, yb, 440, 112); g7.SetBounds(m + 452, yb, w - 452, 112);
+    g5.SetBounds(m, y, w, Math.Max(170, yb - 8 - y));
+    pPie.SetBounds(0, H - 40, W, 40);
+    grid.SetBounds(14, 106, g5.Width - 28, g5.Height - 118); clbOrigen.SetBounds(14, 36, g4.Width - 28, g4.Height - 46);
+    lblTotEt.SetBounds(g7.Width - 254, 32, 240, 16); lblTot.SetBounds(g7.Width - 254, 46, 240, 36); lblLetra.SetBounds(14, 86, g7.Width - 28, 20);
+    lblAvisos.SetBounds(Math.Max(420, lblPie.Right + 20), 5, Math.Max(100, W - Math.Max(420, lblPie.Right + 20) - 14), 30);
+    foreach (var g in new[] { g1, g2, g3, g4, g5, g6, g7 }) g.Invalidate();
+}
+frm.Resize += (s, e) => Distribuir();
+
+// ---------- lógica ----------
+Dictionary<string, object> ProdPor(int id) => productos.FirstOrDefault(x => I(x["id"]) == id);
+// Los precios y costos del catálogo están en pesos: en un documento en otra moneda se convierten con el tipo de cambio capturado
+double TcPesos() { var m = MonedaSel(); return m != null && S(m["simbolo"]) != "MXN" && nudTC.Value > 0 ? (double)nudTC.Value : 1.0; }
+double tcPrev = 1.0; bool enCambioMon = false;
+double PrecioDe(int id) { var p = ProdPor(id); return p == null ? 0 : Math.Round((!EsVenta() ? D(p["costo"]) : D(p["venta"])) / TcPesos(), 4); }
+double ExistDe(int id) { object e; if (!existencias.TryGetValue(id.ToString(), out e)) return 0; var mm = (Dictionary<string, object>)e; object q; var a = cmbAlm.SelectedItem as Opcion; return a != null && mm.TryGetValue(a.Id.ToString(), out q) ? D(q) : 0; }
+Dictionary<string, object> MonedaSel() { var o = cmbMon.SelectedItem as Opcion; return o == null ? null : monedas.FirstOrDefault(x => I(x["id"]) == o.Id); }
+
+string[] UNI = { "", "UNO", "DOS", "TRES", "CUATRO", "CINCO", "SEIS", "SIETE", "OCHO", "NUEVE", "DIEZ", "ONCE", "DOCE", "TRECE", "CATORCE", "QUINCE", "DIECISÉIS", "DIECISIETE", "DIECIOCHO", "DIECINUEVE", "VEINTE" };
+string[] DEC = { "", "", "VEINTE", "TREINTA", "CUARENTA", "CINCUENTA", "SESENTA", "SETENTA", "OCHENTA", "NOVENTA" };
+string[] VEI = { "VEINTIUNO", "VEINTIDÓS", "VEINTITRÉS", "VEINTICUATRO", "VEINTICINCO", "VEINTISÉIS", "VEINTISIETE", "VEINTIOCHO", "VEINTINUEVE" };
+string[] CEN = { "", "CIENTO", "DOSCIENTOS", "TRESCIENTOS", "CUATROCIENTOS", "QUINIENTOS", "SEISCIENTOS", "SETECIENTOS", "OCHOCIENTOS", "NOVECIENTOS" };
+string Centenas(int n)
+{
+    if (n == 0) return ""; if (n == 100) return "CIEN"; string r = ""; int c = n / 100, d = n % 100;
+    if (c > 0) r += CEN[c] + " ";
+    if (d > 0) { if (d <= 20) r += UNI[d]; else { int a = d / 10, u = d % 10; if (a == 2 && u > 0) r += VEI[u - 1]; else { r += DEC[a]; if (u > 0) r += " Y " + UNI[u]; } } }
+    return r.Trim();
+}
+string EnLetras(long n)
+{
+    if (n == 0) return "CERO"; string r = ""; long mill = n / 1000000; n %= 1000000; long mil = n / 1000; n %= 1000;
+    if (mill > 0) r += mill == 1 ? "UN MILLÓN " : Centenas((int)mill) + " MILLONES ";
+    if (mil > 0) r += mil == 1 ? "MIL " : Centenas((int)mil) + " MIL ";
+    if (n > 0) r += Centenas((int)n);
+    r = r.Trim(); if (r.EndsWith("UNO")) r = r.Substring(0, r.Length - 3) + "UN"; return r;
+}
+string ALetras(double v, string moneda, bool mn) { if (v < 0) v = 0; long e = (long)Math.Floor(v); int c = (int)Math.Round((v - e) * 100); if (c == 100) { e++; c = 0; } return EnLetras(e) + " " + moneda + " " + c.ToString("00") + "/100" + (mn ? " M.N." : ""); }
+
+void Totales()
+{
+    double sub = 0, des = 0, imp = 0, pz = 0; int faltan = 0;
+    for (int i = 0; i < filas.Count; i++)
+    {
+        var f = filas[i]; double bruto = f.Cant * f.Precio, d = bruto * f.Desc / 100.0, baseImp = bruto - d;
+        sub += bruto; des += d; imp += baseImp * (percImp.ContainsKey(f.Imp) ? percImp[f.Imp] : 0); pz += f.Cant;
+        if (i < grid.Rows.Count) grid.Rows[i].Cells["Importe"].Value = baseImp.ToString("N2");
+        var pr = ProdPor(f.Id); if (EsVenta() && f.Origen == 0 && pr != null && !(bool)pr["servicio"] && f.Cant > ExistDe(f.Id)) faltan++;
+    }
+    double tot = sub - des + imp; var mon = MonedaSel(); string sim = mon == null ? "" : S(mon["simbolo"]);
+    lblSub.Text = sub.ToString("N2"); lblDes.Text = "-" + des.ToString("N2"); lblDes.ForeColor = des > 0 ? C_ROJO : C_TXT; lblImp.Text = imp.ToString("N2"); lblTot.Text = tot.ToString("N2"); lblTot.ForeColor = Acento(); lblTotEt.Text = "TOTAL" + (sim != "" ? " (" + sim + ")" : "");
+    lblNumPart.Text = filas.Count == 0 ? "Sin partidas" : filas.Count + " partida(s) · " + pz.ToString("0.####") + " pieza(s)";
+    string palabra = mon == null ? "PESOS" : S(mon["nombre"]).ToUpperInvariant().Contains("PESO") ? "PESOS" : S(mon["nombre"]).ToUpperInvariant().Contains("EURO") ? "EUROS" : S(mon["nombre"]).ToUpperInvariant().Contains("LAR") ? "DÓLARES" : S(mon["nombre"]).ToUpperInvariant();
+    lblLetra.Text = "SON: " + ALetras(tot, palabra, mon != null && S(mon["simbolo"]) == "MXN");
+    var av = new List<string>();
+    if (EsVenta() && entSel != null && D(entSel["credito"]) > 0 && D(entSel["saldo"]) + tot > D(entSel["credito"])) av.Add("⚠ El saldo con este documento (" + (D(entSel["saldo"]) + tot).ToString("N2") + ") excede el límite de crédito");
+    if (faltan > 0) av.Add("⚠ " + faltan + " partida(s) piden más de la existencia del almacén");
+    if (filas.Any(f => f.Precio <= 0)) av.Add("⚠ Hay partidas con precio en cero");
+    if (ConCfdi() && ClaveDe(cmbMetodo) == "PPD" && ClaveDe(cmbForma) != "99") av.Add("⚠ Con método PPD la forma de pago debe ser 99 (por definir)");
+    lblAvisos.Text = string.Join("     ", av);
+    foreach (DataGridViewRow r in grid.Rows) if (r.Index < filas.Count) { var f = filas[r.Index]; var pr = ProdPor(f.Id); bool falta = EsVenta() && f.Origen == 0 && pr != null && !(bool)pr["servicio"] && f.Cant > ExistDe(f.Id); r.Cells["Exist"].Style.ForeColor = falta ? C_AMBAR : C_MUTED; }
+}
+void PintarGrid()
+{
+    grid.Rows.Clear();
+    foreach (var f in filas)
+    {
+        var pr = ProdPor(f.Id); bool serv = pr != null && (bool)pr["servicio"];
+        int r = grid.Rows.Add(f.Clave, f.Nombre + (f.Origen != 0 ? "   · de origen" : ""), serv ? "servicio" : ExistDe(f.Id).ToString("0.####"), f.Unidad, f.Cant, f.Precio, f.Desc, f.Imp, "");
+        if (!impuestos.Any(o => o.Id == f.Imp)) grid.Rows[r].Cells["Imp"].Value = impuestos.FirstOrDefault()?.Id;
+    }
+    Totales();
+}
+void PintarEntidad()
+{
+    pastillas.Clear(); txtRfc.Text = entSel == null ? "" : S(entSel["rfc"]) == "" ? "(sin RFC)" : S(entSel["rfc"]); btnHist.Enabled = entSel != null;
+    if (entSel != null)
+    {
+        double saldo = D(entSel["saldo"]), cred = D(entSel["credito"]);
+        pastillas.Add(new Pastilla { Titulo = "Saldo abierto", Valor = saldo.ToString("N2"), Color = saldo > 0 ? C_AMBAR : C_TXT });
+        if (cred > 0) { pastillas.Add(new Pastilla { Titulo = "Límite de crédito", Valor = cred.ToString("N2"), Color = C_TXT }); pastillas.Add(new Pastilla { Titulo = "Disponible", Valor = (cred - saldo).ToString("N2"), Color = cred - saldo < 0 ? C_ROJO : C_VERDE }); }
+        pastillas.Add(new Pastilla { Titulo = "Último documento", Valor = S(entSel["ultimo"]) == "" ? "—" : S(entSel["ultimo"]), Color = C_TXT });
+    }
+    pChips.Invalidate();
+}
+List<Dictionary<string, object>> OrigenesVisibles()
+{
+    var t = TipoActual(); int mod = (int)t["origen"]; string clave = (string)t["clave"]; var vistos = new HashSet<long>(); var lista = new List<Dictionary<string, object>>();
+    if (mod == 0) return lista;
+    foreach (var o in origenes.Concat(pendientes))
+    {
+        if (I(o["modulo"]) != mod || !vistos.Add(L(o["id"]))) continue;
+        var porTipo = (Dictionary<string, object>)o["partidasPor"]; if (!porTipo.ContainsKey(clave) || ((List<Dictionary<string, object>>)porTipo[clave]).Count == 0) continue;
+        if (entSel != null && I(o["entidad"]) != I(entSel["id"])) continue;
+        lista.Add(o);
+    }
+    return lista;
+}
+void PintarOrigenes()
+{
+    var t = TipoActual(); int mod = (int)t["origen"]; var os = OrigenesVisibles(); string clave = (string)t["clave"];
+    bool ver = mod > 0; if (verG4 != ver) { verG4 = ver; Distribuir(); }
+    lblOrigenEst.Text = ver ? (os.Count > 0 ? os.Count + " disponible(s): marca los que quieras surtir" : entSel == null ? "elige primero la persona" : "esta persona no tiene pendientes") : "";
+    clbOrigen.Items.Clear();
+    foreach (var o in os)
+    {
+        int n = ((List<Dictionary<string, object>>)((Dictionary<string, object>)o["partidasPor"])[clave]).Count;
+        clbOrigen.Items.Add(new Opcion { Id = (int)L(o["id"]), Nombre = (S(o["folio"]) == "" ? "Documento " + L(o["id"]) : S(o["folio"])) + "  ·  " + S(o["entidadNombre"]) + "  ·  " + (S(o["fecha"]) != "" ? S(o["fecha"]) + "  ·  " : "") + n + " partida(s) pendiente(s)" + (D(o["total"]) > 0 ? "  ·  total " + D(o["total"]).ToString("N2") : "") }, origenSel.Contains(L(o["id"])));
+    }
+}
+// El método de pago sigue a la condición (contado → una sola exhibición; crédito → parcialidades, forma 99) mientras la persona no lo cambie a mano
+void AutoMetodo()
+{
+    if (!ConCfdi() || metodoManual) return; var c = cmbCond.SelectedItem as Opcion; bool contado = c != null && c.Nombre.ToUpperInvariant().Contains("CONTADO");
+    suspender = true; PonerPorClave(cmbMetodo, contado ? "PUE" : "PPD"); PonerPorClave(cmbForma, contado ? "01" : "99"); suspender = false;
+}
+void ElegirEntidad(Dictionary<string, object> x)
+{
+    entSel = x; txtEnt.Text = S(x["nombre"]); lstEnt.Visible = false;
+    int cond = I(x["cond"]); if ((bool)TipoActual()["condicion"] && cond > 0) PonerPorId(cmbCond, cond);
+    if (I(x["moneda"]) > 0) PonerPorId(cmbMon, I(x["moneda"]));
+    if (ConCfdi() && S(x["uso"]) != "") PonerPorClave(cmbUso, S(x["uso"]));
+    AutoMetodo();
+    pendientes = PendientesDe(L(x["id"]), (string)TipoActual()["clave"]);
+    PintarEntidad(); PintarOrigenes(); PintarGrid(); txtProd.Focus();
+}
+void CambiarTipo(int idx)
+{
+    string ladoAntes = (string)TipoActual()["lado"]; tipoIdx = idx; var t = TipoActual();
+    if ((string)t["lado"] != ladoAntes) { entSel = null; txtEnt.Text = ""; }
+    origenSel.Clear(); pendientes.Clear(); filas.RemoveAll(f => f.Origen != 0);
+    for (int i = 0; i < btnsTipo.Count; i++) { bool on = i == idx; btnsTipo[i].BackColor = on ? ((string)TIPOS[i]["lado"] == "C" ? C_VENTA : C_COMPRA) : Color.White; btnsTipo[i].ForeColor = on ? Color.White : C_TXT; btnsTipo[i].FlatAppearance.BorderColor = on ? btnsTipo[i].BackColor : C_LINE; btnsTipo[i].Font = on ? F_B : F_BASE; }
+    lblRibTitulo.Text = "Nuevo documento  ·  " + (string)t["nombre"]; btnGuardar.Invalidate(); btnAgregar.BackColor = Acento();
+    cmbCond.Enabled = (bool)t["condicion"]; lblEntregaEt.Visible = dtEntrega.Visible = (bool)t["entrega"];
+    cmbCond.Items.Clear();
+    foreach (var c in cat("condiciones").Where(c => (string)t["lado"] == "C" ? (bool)c["venta"] : (bool)c["compra"])) cmbCond.Items.Add(new Opcion { Id = I(c["id"]), Nombre = S(c["nombre"]) });
+    if (cmbCond.Items.Count > 0) cmbCond.SelectedIndex = 0;
+    verG3 = ConCfdi(); metodoManual = false; AutoMetodo();
+    foreach (var f in filas) { f.Precio = PrecioDe(f.Id); f.Auto = true; }
+    lblPie.Text = "Elaboró: " + (quienSoy == "" ? "—" : quienSoy) + "      Empresa: " + nombreEmpresa + "      Módulo " + (int)t["modulo"] + " · " + (string)t["nombre"];
+    object fo; txtFolio.Text = folios.TryGetValue((string)t["clave"], out fo) ? "≈ " + fo : ""; txtSerie.Text = "";
+    try { var a = cmbAlm.SelectedItem as Opcion; string pre = a == null ? "" : ctx.erp.GetFolioPrefix((int)t["modulo"], a.Id); txtSerie.Text = pre ?? ""; } catch { }
+    PintarEntidad(); PintarOrigenes(); PintarGrid(); Distribuir();
+    if (entSel != null) ElegirEntidad(entSel);
+}
+
+// ---------- búsqueda con lista desplegable (persona y producto) ----------
+void Desplegar(TextBox txt, ListBox lst, IEnumerable<Dictionary<string, object>> fuente, Func<Dictionary<string, object>, string> linea1, Func<Dictionary<string, object>, string> linea2, Func<Dictionary<string, object>, string> buscar, int max)
+{
+    var q = txt.Text.ToLowerInvariant().Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+    var vis = fuente.Where(x => { var h = buscar(x).ToLowerInvariant(); return q.All(w => h.Contains(w)); }).Take(max).ToList();
+    lst.Items.Clear(); foreach (var x in vis) lst.Items.Add(new Opcion { Id = I(x["id"]), Nombre = linea1(x), Extra = linea2(x) });
+    var cj = Caja(txt); lst.Location = frm.PointToClient(cj.Parent.PointToScreen(new Point(cj.Left, cj.Bottom + 1))); lst.Height = Math.Min(280, lst.Items.Count * lst.ItemHeight + 4);
+    lst.Visible = lst.Items.Count > 0; if (lst.Visible) { lst.BringToFront(); lst.SelectedIndex = 0; }
+}
+IEnumerable<Dictionary<string, object>> FuenteEntidad() => cat(EsVenta() ? "clientes" : "proveedores");
+Action ElegirDeLista = () => { var o = lstEnt.SelectedItem as Opcion; if (o == null) return; ElegirEntidad(FuenteEntidad().First(e => I(e["id"]) == o.Id)); };
+Action DespliegaEnt = () => Desplegar(txtEnt, lstEnt, FuenteEntidad(), x => S(x["nombre"]), x => (S(x["rfc"]) == "" ? "sin RFC" : S(x["rfc"])) + "   ·   saldo " + D(x["saldo"]).ToString("N2") + (D(x["credito"]) > 0 ? "   ·   crédito " + D(x["credito"]).ToString("N2") : ""), x => S(x["nombre"]) + " " + S(x["rfc"]) + " " + S(x["id"]), 60);
+txtEnt.TextChanged += (_, __) => Seguro(() => { if (txtEnt.Focused) { if (entSel != null) { entSel = null; pendientes.Clear(); PintarEntidad(); PintarOrigenes(); } DespliegaEnt(); } });
+txtEnt.Enter += (_, __) => Seguro(() => { txtEnt.SelectAll(); if (entSel == null) DespliegaEnt(); });
+txtEnt.KeyDown += (_, ev) => { if (ev.KeyCode == Keys.Down && lstEnt.Visible) { lstEnt.Focus(); ev.Handled = true; } if (ev.KeyCode == Keys.Enter) { Seguro(ElegirDeLista); ev.SuppressKeyPress = true; } if (ev.KeyCode == Keys.Escape && lstEnt.Visible) { lstEnt.Visible = false; ev.SuppressKeyPress = true; ev.Handled = true; } };
+lstEnt.Click += (_, __) => Seguro(ElegirDeLista);
+lstEnt.KeyDown += (_, ev) => { if (ev.KeyCode == Keys.Enter) { Seguro(ElegirDeLista); ev.SuppressKeyPress = true; } };
+txtEnt.Leave += (_, __) => { if (!lstEnt.Focused) lstEnt.Visible = false; };
+
+void LimpiarCaptura() { prodSel = null; suspender = true; txtProd.Text = ""; suspender = false; nudCant.Value = 1; nudPrecio.Value = 0; nudDesc.Value = 0; }
+void AgregarCaptura()
+{
+    if (prodSel == null) { txtProd.Focus(); throw new Exception("Busca y elige un producto."); }
+    int id = I(prodSel["id"]); double cant = (double)nudCant.Value, precio = (double)nudPrecio.Value, desc = (double)nudDesc.Value; int imp = (cmbImp.SelectedItem as Opcion)?.Id ?? 0;
+    if (cant <= 0) { nudCant.Focus(); throw new Exception("La cantidad debe ser mayor a cero."); }
+    var ya = filas.FirstOrDefault(f => f.Id == id && f.Origen == 0);
+    if (ya != null) { ya.Cant += cant; if (precio > 0) { ya.Precio = precio; ya.Auto = Math.Abs(precio - PrecioDe(id)) < 1e-4; } ya.Desc = desc; ya.Imp = imp; }
+    else filas.Add(new Fila { Id = id, Clave = S(prodSel["clave"]), Nombre = S(prodSel["nombre"]), Unidad = S(prodSel["unidad"]), Cant = cant, Precio = precio, Auto = Math.Abs(precio - PrecioDe(id)) < 1e-4, Desc = desc, Imp = imp });
+    lstProd.Visible = false; LimpiarCaptura(); PintarGrid(); txtProd.Focus();
+}
+void ElegirProducto(Dictionary<string, object> p)
+{
+    prodSel = p; suspender = true; txtProd.Text = S(p["clave"]) + " — " + S(p["nombre"]); suspender = false; lstProd.Visible = false;
+    nudCant.Value = 1; nudPrecio.Value = (decimal)PrecioDe(I(p["id"])); nudDesc.Value = (decimal)Math.Min(100, EsVenta() && entSel != null ? D(entSel["desc"]) : 0); PonerPorId(cmbImp, I(p["imp"]));
+    nudCant.Focus(); nudCant.Select(0, 10);
+}
+Action ElegirDeListaProd = () =>
+{
+    string v = txtProd.Text.Trim(); Dictionary<string, object> p = null;
+    if (v != "") p = productos.FirstOrDefault(x => (S(x["barras"]) != "" && S(x["barras"]) == v) || string.Equals(S(x["clave"]), v, StringComparison.OrdinalIgnoreCase));
+    if (p != null) { ElegirProducto(p); AgregarCaptura(); return; }                      // código de barras o clave exacta: se agrega directo (flujo de lector)
+    var o = lstProd.Visible ? lstProd.SelectedItem as Opcion : null;
+    if (o != null) { ElegirProducto(productos.First(x => I(x["id"]) == o.Id)); return; }
+    if (prodSel != null) AgregarCaptura();
+};
+Action DespliegaProd = () => Desplegar(txtProd, lstProd, productos, x => S(x["nombre"]), x => (S(x["clave"]) != "" ? S(x["clave"]) + "   ·   " : "") + ((bool)x["servicio"] ? "servicio" : "existencia " + ExistDe(I(x["id"])).ToString("0.####")) + "   ·   precio " + PrecioDe(I(x["id"])).ToString("N2"), x => S(x["nombre"]) + " " + S(x["clave"]) + " " + S(x["barras"]), 60);
+txtProd.TextChanged += (_, __) => Seguro(() => { if (txtProd.Focused && !suspender) { prodSel = null; DespliegaProd(); } });
+txtProd.KeyDown += (_, ev) => { if (ev.KeyCode == Keys.Down && lstProd.Visible) { lstProd.Focus(); ev.Handled = true; } if (ev.KeyCode == Keys.Enter) { Seguro(ElegirDeListaProd); ev.SuppressKeyPress = true; } if (ev.KeyCode == Keys.Escape && lstProd.Visible) { lstProd.Visible = false; ev.SuppressKeyPress = true; ev.Handled = true; } };
+lstProd.Click += (_, __) => Seguro(ElegirDeListaProd);
+lstProd.KeyDown += (_, ev) => { if (ev.KeyCode == Keys.Enter) { Seguro(ElegirDeListaProd); ev.SuppressKeyPress = true; } };
+txtProd.Leave += (_, __) => { if (!lstProd.Focused) lstProd.Visible = false; };
+btnBuscaProd.Click += (_, __) => Seguro(() => { txtProd.Text = ""; txtProd.Focus(); DespliegaProd(); });
+foreach (Control c in new Control[] { nudCant, nudPrecio, nudDesc }) c.KeyDown += (_, ev) => { if (ev.KeyCode == Keys.Enter) { Seguro(AgregarCaptura); ev.SuppressKeyPress = true; } };
+btnAgregar.Click += (_, __) => Seguro(AgregarCaptura);
+btnQuitar.Click += (_, __) => Seguro(() => { if (grid.CurrentRow != null && grid.CurrentRow.Index >= 0 && grid.CurrentRow.Index < filas.Count) { filas.RemoveAt(grid.CurrentRow.Index); PintarGrid(); } });
+
+grid.CellEndEdit += (_, ev) => Seguro(() =>
+{
+    if (ev.RowIndex < 0 || ev.RowIndex >= filas.Count) return;
+    var f = filas[ev.RowIndex]; string col = grid.Columns[ev.ColumnIndex].Name; var v = grid.Rows[ev.RowIndex].Cells[col].Value;
+    double n; double.TryParse(Convert.ToString(v, CultureInfo.CurrentCulture), NumberStyles.Any, CultureInfo.CurrentCulture, out n); if (n < 0) n = 0;
+    if (col == "Cant") { f.Cant = f.Max > 0 && n > f.Max ? f.Max : n; grid.Rows[ev.RowIndex].Cells["Cant"].Value = f.Cant; }
+    else if (col == "Precio") { f.Precio = n; f.Auto = false; }
+    else if (col == "DescPerc") { f.Desc = Math.Min(100, n); grid.Rows[ev.RowIndex].Cells["DescPerc"].Value = f.Desc; }
+    else if (col == "Imp" && v != null) f.Imp = Convert.ToInt32(v);
+    Totales();
+});
+grid.CurrentCellDirtyStateChanged += (_, __) => { if (grid.IsCurrentCellDirty && grid.CurrentCell is DataGridViewComboBoxCell) grid.CommitEdit(DataGridViewDataErrorContexts.Commit); };
+grid.DataError += (_, ev) => ev.ThrowException = false;
+grid.KeyDown += (_, ev) => { if (ev.KeyCode == Keys.Delete && !grid.IsCurrentCellInEditMode) Seguro(() => { if (grid.CurrentRow != null && grid.CurrentRow.Index < filas.Count) { filas.RemoveAt(grid.CurrentRow.Index); PintarGrid(); } }); };
+cmbAlm.SelectedIndexChanged += (_, __) => Seguro(() => { PintarGrid(); try { var a = cmbAlm.SelectedItem as Opcion; txtSerie.Text = a == null ? "" : ctx.erp.GetFolioPrefix((int)TipoActual()["modulo"], a.Id) ?? ""; } catch { } });
+cmbMon.SelectedIndexChanged += (_, __) => Seguro(() =>
+{
+    var m = MonedaSel(); enCambioMon = true; if (m != null) { nudTC.Value = (decimal)Math.Max(0.0001, S(m["simbolo"]) == "MXN" ? 1.0 : D(m["tc"])); nudTC.Enabled = S(m["simbolo"]) != "MXN"; } enCambioMon = false;
+    Repreciar(true);
+});
+// Al cambiar de moneda: los precios del catálogo (automáticos) se recalculan desde su precio en pesos; los que la persona escribió se convierten proporcionalmente; los de un documento de origen se respetan.
+// Al ajustar solo el tipo de cambio: se recalculan los automáticos.
+void Repreciar(bool cambioMoneda)
+{
+    double ahora = TcPesos(), antes = tcPrev; tcPrev = ahora;
+    foreach (var f in filas) { if (f.Origen != 0) continue; if (f.Auto) f.Precio = PrecioDe(f.Id); else if (cambioMoneda && Math.Abs(ahora - antes) > 1e-9) f.Precio = Math.Round(f.Precio * antes / ahora, 4); }
+    PintarGrid(); Totales();
+}
+nudTC.ValueChanged += (_, __) => Seguro(() => { if (!enCambioMon) Repreciar(false); });
+cmbCond.SelectedIndexChanged += (_, __) => Seguro(AutoMetodo);
+cmbMetodo.SelectionChangeCommitted += (_, __) => Seguro(() => { metodoManual = true; if (ClaveDe(cmbMetodo) == "PPD") { suspender = true; PonerPorClave(cmbForma, "99"); suspender = false; } Totales(); });
+cmbForma.SelectionChangeCommitted += (_, __) => Seguro(() => { metodoManual = true; Totales(); });
+
+clbOrigen.ItemCheck += (_, ev) => frm.BeginInvoke(new Action(() => Seguro(() =>
+{
+    origenSel.Clear();
+    foreach (var o in clbOrigen.CheckedItems.Cast<Opcion>()) origenSel.Add(o.Id);
+    var t = TipoActual(); var os = OrigenesVisibles().Where(o => origenSel.Contains(L(o["id"]))).ToList();
+    if (os.Select(o => I(o["entidad"])).Distinct().Count() > 1) throw new Exception("Los documentos de origen son de entidades distintas: quita alguno.");
+    filas.RemoveAll(f => f.Origen != 0);
+    foreach (var o in os)
+    {
+        var porTipo = (Dictionary<string, object>)o["partidasPor"]; if (!porTipo.ContainsKey((string)t["clave"])) continue;
+        foreach (var p in (List<Dictionary<string, object>>)porTipo[(string)t["clave"]])
+            filas.Add(new Fila { Id = I(p["id"]), Clave = S(p["clave"]), Nombre = S(p["nombre"]), Unidad = S(p["unidad"]), Cant = D(p["cant"]), Max = D(p["cant"]), Precio = D(p["precio"]), Desc = D(p["desc"]), Imp = I(p["imp"]), OrigenItem = L(p["origenItem"]), Origen = L(o["id"]) });
+    }
+    if (os.Count > 0)
+    {
+        var en = FuenteEntidad().FirstOrDefault(e => I(e["id"]) == I(os[0]["entidad"]));
+        if (en != null && (entSel == null || I(entSel["id"]) != I(en["id"]))) { entSel = en; txtEnt.Text = S(en["nombre"]); PintarEntidad(); }
+        for (int i = 0; i < cmbAlm.Items.Count; i++) if (((Opcion)cmbAlm.Items[i]).Id == I(os[0]["almacen"])) cmbAlm.SelectedIndex = i;
+    }
+    PintarGrid();
+})));
+
+// historial de la persona: ventana aparte, también sin bloquear
+btnHist.Click += (_, __) => Seguro(() =>
+{
+    if (entSel == null) return; var ult = UltimosDe(L(entSel["id"]));
+    var h = new Form { Text = "Últimos documentos · " + S(entSel["nombre"]), Size = new Size(640, 330), StartPosition = FormStartPosition.CenterParent, BackColor = Color.White, Font = F_BASE, MinimizeBox = true, MaximizeBox = false };
+    var l = new ListBox { Dock = DockStyle.Fill, BorderStyle = BorderStyle.None, DrawMode = DrawMode.OwnerDrawFixed, ItemHeight = 42, IntegralHeight = false };
+    l.DrawItem += (s, ev) => dibujaLista(l, ev);
+    foreach (var d in ult) l.Items.Add(new Opcion { Id = I(d["id"]), Extra = S(d["fecha"]) + "   ·   total " + D(d["total"]).ToString("N2") + (D(d["saldo"]) > 0 ? "   ·   saldo " + D(d["saldo"]).ToString("N2") : ""), Nombre = S(d["tipo"]) + " " + S(d["folio"]) });
+    var modulos = ult.ToDictionary(d => I(d["id"]), d => I(d["modulo"]));
+    l.DoubleClick += (s, ev) => Seguro(() => { var o = l.SelectedItem as Opcion; if (o != null && modulos.ContainsKey(o.Id)) ctx.erp.AbrirDocumento(o.Id, modulos[o.Id]); });
+    h.Controls.Add(l); h.Controls.Add(new Label { Text = "Doble clic para abrir el documento en Comercial", Dock = DockStyle.Bottom, Height = 26, ForeColor = C_MUTED, Font = F_SM, TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(10, 0, 0, 0) });
+    h.Show(frm);
+});
+
+void Limpiar()
+{
+    entSel = null; txtEnt.Text = ""; filas.Clear(); origenSel.Clear(); pendientes.Clear(); txtTitulo.Text = ""; txtComent.Text = ""; LimpiarCaptura(); metodoManual = false; AutoMetodo();
+    PintarEntidad(); PintarOrigenes(); PintarGrid(); txtEnt.Focus();
+}
+void Crear(bool otro)
+{
+    if (guardando) return; var t = TipoActual();
+    if (entSel == null) { txtEnt.Focus(); throw new Exception("Elige el " + ((string)t["lado"] == "C" ? "cliente" : "proveedor") + " de la lista (escribe y selecciona)."); }
+    if (filas.Count == 0) { txtProd.Focus(); throw new Exception("Agrega al menos una partida."); }
+    if (filas.Any(f => f.Cant <= 0)) throw new Exception("Todas las partidas deben tener cantidad mayor a cero.");
+    if (ConCfdi() && (ClaveDe(cmbUso) == "" || ClaveDe(cmbForma) == "" || ClaveDe(cmbMetodo) == "")) throw new Exception("Completa los datos fiscales: uso del CFDI, forma de pago y método de pago.");
+    var spec = new Dictionary<string, object>
+    {
+        ["tipo"] = (string)t["clave"], ["almacen"] = ((Opcion)cmbAlm.SelectedItem)?.Id ?? 0, ["entidad"] = I(entSel["id"]),
+        ["condicion"] = (bool)t["condicion"] ? ((Opcion)cmbCond.SelectedItem)?.Id ?? 0 : 0,
+        ["fecha"] = dtFecha.Value.ToString("yyyy-MM-dd"), ["entrega"] = (bool)t["entrega"] ? dtEntrega.Value.ToString("yyyy-MM-dd") : "",
+        ["titulo"] = txtTitulo.Text, ["comentarios"] = txtComent.Text, ["origenes"] = origenSel.Cast<object>().ToList(),
+        ["moneda"] = ((Opcion)cmbMon.SelectedItem)?.Id ?? 0, ["tc"] = (double)nudTC.Value, ["centro"] = ((Opcion)cmbCC.SelectedItem)?.Id ?? 0,
+        ["partidas"] = filas.Select(f => (object)new Dictionary<string, object> { ["id"] = f.Id, ["nombre"] = f.Nombre, ["cant"] = f.Cant, ["precio"] = f.Precio, ["desc"] = f.Desc, ["imp"] = f.Imp, ["origenItem"] = f.OrigenItem }).ToList()
+    };
+    if (ConCfdi()) { spec["uso"] = ClaveDe(cmbUso); spec["forma"] = ClaveDe(cmbForma); spec["metodo"] = ClaveDe(cmbMetodo); }
+    guardando = true; Cursor.Current = Cursors.WaitCursor;
+    long doc;
+    try { doc = CrearDocumento(spec); }
+    finally { guardando = false; Cursor.Current = Cursors.Default; }
+    try { ctx.erp.RefreshGrid(); } catch { }
+    string folio = ""; try { folio = S(ctx.Scalar("SELECT ISNULL(FolioPrefix,'') + CAST(ISNULL(Folio,'') AS NVARCHAR(30)) FROM docDocument WHERE DocumentID = " + doc)); } catch { }
+    string abrirMal = null;
+    try { ctx.erp.AbrirDocumento((int)doc, (int)t["modulo"]); } catch (Exception ex) { abrirMal = ex.Message; }          // SIEMPRE se abre el documento nativo del sistema
+    if (abrirMal != null) MessageBox.Show("El documento " + (folio == "" ? doc.ToString() : folio) + " se creó, pero no se pudo abrir en Comercial:\n" + abrirMal + "\n\nBúscalo por su folio.", "Crear documento", MessageBoxButtons.OK, MessageBoxIcon.Information);
+    if (otro) { Limpiar(); Aviso("Documento " + (folio == "" ? doc.ToString() : folio) + " creado" + (abrirMal == null ? " y abierto en Comercial." : ".")); }
+    else frm.Close();
+}
+frm.KeyDown += (_, ev) =>
+{
+    if (ev.KeyCode == Keys.F5) { Seguro(() => Crear(false)); ev.Handled = true; }
+    else if (ev.KeyCode == Keys.F6) { Seguro(() => Crear(true)); ev.Handled = true; }
+    else if (ev.KeyCode == Keys.F2) { txtEnt.Focus(); ev.Handled = true; }
+    else if (ev.KeyCode == Keys.F3) { txtProd.Focus(); ev.Handled = true; }
+    else if (ev.KeyCode == Keys.Escape && !lstEnt.Visible && !lstProd.Visible) { frm.Close(); ev.Handled = true; }
+};
+
+// ---------- Arranque: modeless ----------
+{ var m0 = MonedaSel(); if (m0 != null) { nudTC.Value = (decimal)Math.Max(0.0001, D(m0["tc"])); nudTC.Enabled = S(m0["simbolo"]) != "MXN"; } }
+CambiarTipo(0);
+if (origenes.Count > 0)                   // seleccionados en la lista de Comercial: se propone el tipo que parte de ellos y se marcan
+{
+    int ti = TIPOS.FindIndex(t => (int)t["origen"] == I(origenes[0]["modulo"]));
+    if (ti >= 0) { CambiarTipo(ti); for (int i = 0; i < clbOrigen.Items.Count; i++) clbOrigen.SetItemChecked(i, true); }
+}
+Distribuir();
+string capturaPrueba = Environment.GetEnvironmentVariable("BROSLMV_DOC_SHOT");        // pruebas: guarda una captura de la ventana (con datos de ejemplo) y no la deja abierta
+if (!string.IsNullOrEmpty(capturaPrueba))
+{
+    int tipoShot = int.TryParse(Environment.GetEnvironmentVariable("BROSLMV_DOC_SHOT_TIPO"), out var ts) ? ts : 0; CambiarTipo(tipoShot);
+    var lista = FuenteEntidad().ToList(); if (lista.Count > 0) ElegirEntidad(lista.OrderByDescending(e => D(e["saldo"])).First());
+    foreach (var p in productos.Take(3)) { ElegirProducto(p); AgregarCaptura(); }
+    frm.Show(); Application.DoEvents(); frm.PerformLayout(); Distribuir(); Application.DoEvents();
+    using (var bmp = new Bitmap(frm.Width, frm.Height)) { frm.DrawToBitmap(bmp, new Rectangle(0, 0, frm.Width, frm.Height)); bmp.Save(capturaPrueba, System.Drawing.Imaging.ImageFormat.Png); }
+    frm.Dispose(); return "CAPTURA";
+}
+frm.Show();
+return "Ventana de creación de documentos abierta.";

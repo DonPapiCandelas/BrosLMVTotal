@@ -49,7 +49,7 @@ F_TOT = Font("Segoe UI Semibold", 18.0)
 F_VAL = Font("Segoe UI Semibold", 11.0)
 F_ITAL = Font("Segoe UI", 9.0, FontStyle.Italic)
 
-E = {"ent": None, "prod": None, "guardando": False, "suspender": False, "metodo_manual": False, "ver_g3": True, "ver_g4": False, "tipo": 0, "resultado": "CANCELADO"}
+E = {"ent": None, "prod": None, "guardando": False, "suspender": False, "metodo_manual": False, "ver_g3": True, "ver_g4": False, "tipo": 0, "resultado": "CANCELADO", "tc_prev": 1.0, "en_cambio_mon": False}
 
 # ---------- importe en letra (el mismo que en C#) ----------
 UNI = ["", "UNO", "DOS", "TRES", "CUATRO", "CINCO", "SEIS", "SIETE", "OCHO", "NUEVE", "DIEZ", "ONCE", "DOCE", "TRECE", "CATORCE", "QUINCE", "DIECISÉIS", "DIECISIETE", "DIECIOCHO", "DIECINUEVE", "VEINTE"]
@@ -869,7 +869,13 @@ def principal():
         p = prod_por(id_)
         if p is None:
             return 0.0
-        return p["costo"] if not es_venta() else p["venta"]
+        # Los precios y costos del catálogo están en pesos: en un documento en otra moneda se convierten con el tipo de cambio capturado
+        return round((p["costo"] if not es_venta() else p["venta"]) / tc_pesos(), 4)
+
+    def tc_pesos():
+        m = moneda_sel()
+        v = Convert.ToDouble(nud_tc.Value)
+        return v if m and m["simbolo"] != "MXN" and v > 0 else 1.0
 
     def exist_de(id_):
         e = existencias.get(str(id_))
@@ -1057,6 +1063,7 @@ def principal():
         auto_metodo()
         for f in filas:
             f["precio"] = precio_de(f["id"])
+            f["auto"] = True
         lbl_pie.Text = "Elaboró: " + (quien_soy or "—") + "      Empresa: " + nombre_empresa + "      Módulo " + str(t["modulo"]) + " · " + t["nombre"]
         fo = folios.get(t["clave"])
         txt_folio.Text = ("≈ " + str(fo)) if fo is not None else ""
@@ -1177,10 +1184,11 @@ def principal():
             ya["cant"] += cant
             if precio > 0:
                 ya["precio"] = precio
+                ya["auto"] = abs(precio - precio_de(id_)) < 1e-4
             ya["desc"] = desc
             ya["imp"] = imp
         else:
-            filas.append({"id": id_, "clave": p["clave"], "nombre": p["nombre"], "unidad": p["unidad"], "cant": cant, "max": 0.0, "precio": precio, "desc": desc, "imp": imp, "origenItem": 0, "origen": 0})
+            filas.append({"id": id_, "clave": p["clave"], "nombre": p["nombre"], "unidad": p["unidad"], "cant": cant, "max": 0.0, "precio": precio, "auto": abs(precio - precio_de(id_)) < 1e-4, "desc": desc, "imp": imp, "origenItem": 0, "origen": 0})
         lst_prod.Visible = False
         limpiar_captura()
         pintar_grid()
@@ -1290,6 +1298,7 @@ def principal():
                     grid.Rows[ev.RowIndex].Cells["Cant"].Value = str(f["cant"])
                 elif col == "Precio":
                     f["precio"] = n
+                    f["auto"] = False
                 elif col == "DescPerc":
                     f["desc"] = min(100.0, n)
                     grid.Rows[ev.RowIndex].Cells["DescPerc"].Value = str(f["desc"])
@@ -1315,11 +1324,30 @@ def principal():
 
     def cambio_mon():
         m = moneda_sel()
+        E["en_cambio_mon"] = True
         if m:
-            nud_tc.Value = Convert.ToDecimal(max(0.0001, m["tc"]))
+            nud_tc.Value = Convert.ToDecimal(max(0.0001, 1.0 if m["simbolo"] == "MXN" else m["tc"]))
             nud_tc.Enabled = m["simbolo"] != "MXN"
+        E["en_cambio_mon"] = False
+        repreciar(True)
+
+    # Al cambiar de moneda: los precios del catálogo (automáticos) se recalculan desde su precio en pesos; los que la persona escribió se convierten proporcionalmente;
+    # los de un documento de origen se respetan. Al ajustar solo el tipo de cambio: se recalculan los automáticos.
+    def repreciar(cambio_moneda):
+        ahora = tc_pesos()
+        antes = E["tc_prev"]
+        E["tc_prev"] = ahora
+        for f in filas:
+            if f["origen"] != 0:
+                continue
+            if f.get("auto"):
+                f["precio"] = precio_de(f["id"])
+            elif cambio_moneda and abs(ahora - antes) > 1e-9:
+                f["precio"] = round(f["precio"] * antes / ahora, 4)
+        pintar_grid()
         totales()
     cmb_mon.SelectedIndexChanged += seguro(cambio_mon)
+    nud_tc.ValueChanged += seguro(lambda: None if E["en_cambio_mon"] else repreciar(False))
     cmb_cond.SelectedIndexChanged += seguro(auto_metodo)
 
     def cambio_metodo():
