@@ -8,6 +8,15 @@ Formato: cada versión lista lo **Agregado**, **Cambiado**, **Corregido** o
 
 > Versiones 2.80.0 y anteriores: [`CHANGELOG_ARCHIVO.md`](archivo/CHANGELOG_ARCHIVO.md).
 
+## [3.2.8] — 2026-11-28 — Bancos: nunca «Listo» sin comprobar
+
+- **Corregido:** un PDF que no cuadraba con sus propios totales se podía cargar igual (el aviso decía «Revisa el detalle» y no llevaba a nada). Caso real: un Bancos instalado antes de la 3.2.7 leyó 2 de 141 movimientos de un «Libretón» de BBVA y el botón «Cargar» seguía activo.
+- **Nuevo: comprobante de lectura.** Cada archivo dice qué se leyó (movimientos, páginas), qué no se usó y por qué, y lo compara con lo que declara el propio documento (totales y cantidades de depósitos y retiros, periodo, saldo corrido). Tres estados: *Cuadra* (se puede cargar), *No cuadra* y *Sin verificar* (no se cargan salvo que la persona marque «Cargar aunque no cuadre» / «Cargar sin comprobar», por archivo). Los formatos que no traen saldo ni totales (tarjetas, Monex) quedan en *Sin verificar* a propósito.
+- **Nuevo: «Ver qué no se leyó»:** ventana (no bloquea) con cada renglón que no se usó, dónde estaba y el motivo; botón Copiar.
+- **Cero silencios:** sin periodo en el PDF ya no se inventa el año (error claro); si faltan los totales que el formato normalmente trae, lo dice; columna de cargos sin la de abonos (o al revés) es error en vez de importes en 0; páginas escaneadas y otras hojas de Excel con datos se avisan; los renglones descartados se cuentan con su motivo; la tarjeta de Banamex también compara los abonos (suposición del texto «Pagos y abonos», sin PDF real para confirmarlo).
+- **Cambiado:** la etiqueta *Layout* muestra el layout con el que realmente se leyó el PDF. Mensaje de «No reconozco este PDF» actualizado (BBVA y Banamex).
+- Medido contra los 95 archivos de muestra privados: 83 *Cuadra*, 5 *No cuadra* (TXT de BBVA cortados por el banco en 500 movimientos, ya marcados antes) y 7 *Sin verificar* (tarjetas y Monex). Pruebas: 72 pasan; 1 omitida a propósito (duplicados con fecha atrasada, Fase 2). Para volver atrás: etiqueta `respaldo/bancos-antes-fase1` o revertir el commit de esta versión.
+
 ## [3.2.7] — 2026-11-20 — Bancos: cuentas de la empresa y más PDF
 
 - **Corregido:** en bases de clientes Bancos no detectaba las cuentas bancarias. Comercial guarda en la misma tabla (`orgFinancialEntity`) las cuentas de la empresa **y** las de cada proveedor y cliente (cientos o miles en una base real: «Cuenta Proveedor», con CLABE repetida). Bancos las traía todas, la lista de cuentas salía llena de ajenas y la cuenta del archivo coincidía con varias o con ninguna. Ahora solo trae las cuentas de la empresa (las del titular marcado como propio, `orgBusinessEntity.IsOwned = 1`).

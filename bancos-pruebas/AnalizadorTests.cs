@@ -26,6 +26,23 @@ namespace BrosLMV.Bancos.Pruebas
             "03-06-2026\tIVA COM SERV BCA INTERNET/IVA COM SERV BC\t2.08\t\t2,057.96\n";
 
         [Fact]
+        public void UnArchivoIncompletoNoEsListoHastaQueLaPersonaLoPide()
+        {
+            var cta = new CuentaBanco { Id = 1, Nombre = "BBVA OPERACION", Banco = "BBVA BANCOMER", Numero = "0123456789" };
+            var a = Analizador.Analizar(Archivo("mov.txt", BbvaTxt), null, Cuentas(cta), Nada);
+            Analizador.Asignar(a, a.Grupos[0], cta, Nada);
+            Assert.Equal(EstadoArchivo.Listo, a.Estado);
+            a.Incompleto = "Faltan 3 depósitos: este PDF no se leyó completo. No lo cargues; avisa a soporte.";
+            Analizador.Reevaluar(a, Nada);
+            Assert.Equal(EstadoArchivo.NoCuadra, a.Estado);
+            Assert.Equal("No cuadra", a.Chip);
+            a.CargarSinComprobar = true;
+            Analizador.Reevaluar(a, Nada);
+            Assert.Equal(EstadoArchivo.Listo, a.Estado);
+            Assert.Equal("Listo · no cuadra", a.Chip);
+        }
+
+        [Fact]
         public void UnArchivoConUnaSolaCuentaDeBancoSeSugiereSoloSiElBancoEsSeguro()
         {
             var cta = new CuentaBanco { Id = 1, Nombre = "BBVA OPERACION", Banco = "BBVA BANCOMER", Numero = "0123456789" };

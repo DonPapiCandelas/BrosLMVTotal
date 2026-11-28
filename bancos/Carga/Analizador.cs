@@ -12,7 +12,9 @@ using BrosLMV.Bancos.Motor;
 
 namespace BrosLMV.Bancos.Carga
 {
-    public enum EstadoArchivo { Listo, Revisar, YaCargado, SinLayout, Error }
+    // NoCuadra: el propio documento dice otra cosa (totales, periodo). SinVerificar: no hay con que probar que se leyo todo (sin saldos ni totales).
+    // Ninguno de los dos es «Listo» hasta que la persona lo pida (CargarSinComprobar).
+    public enum EstadoArchivo { Listo, Revisar, NoCuadra, SinVerificar, YaCargado, SinLayout, Error }
 
     // Los movimientos de un archivo que van a UNA cuenta (un archivo con varias cuentas o divisas se reparte en grupos).
     public class GrupoCuenta
@@ -40,6 +42,9 @@ namespace BrosLMV.Bancos.Carga
         public BancoResultado Resultado;
         public Layout Layout;                        // el layout con el que se leyo (null = ninguno reconocio el archivo)
         public bool BancoSeguro;
+        public string Incompleto = "";               // el PDF no cuadra con sus propios totales: faltan (o sobran) movimientos; no se carga salvo que la persona lo pida
+        public Comprobante Comprobante;              // comprobante de lectura: lo leido contra lo que el documento declara, lo descartado, el saldo corrido
+        public bool CargarSinComprobar;              // la persona eligio cargarlo aunque no cuadre o no se pueda comprobar
         public List<string> Notas = new List<string>();
         public List<GrupoCuenta> Grupos = new List<GrupoCuenta>();
         public int TotalMovs { get { return Grupos.Sum(g => g.Movs.Count); } }
@@ -82,12 +87,26 @@ namespace BrosLMV.Bancos.Carga
                 a.Deteccion = BancoArchivo.Detectar(a.Hoja.Filas, a.Nombre, layouts);
                 a.Layout = a.Deteccion.Layout;
                 // PDF: el banco y el layout son los del layout de PDF que lo leyo (la tabla que arma el lector se parece a la de BBVA y no dice de que banco es)
-                if (a.Hoja.LayoutPdf != null && !string.IsNullOrEmpty(a.Hoja.LayoutPdf.Banco)) { a.Deteccion.Banco = a.Hoja.LayoutPdf.Banco; a.Deteccion.Perfil = a.Hoja.LayoutPdf.Nombre; a.Deteccion.Confianza = Math.Max(a.Deteccion.Confianza, 2); a.Layout = a.Hoja.LayoutPdf; }
+                if (a.Hoja.LayoutPdf != null)
+                {
+                    // el layout mostrado es siempre el que de verdad leyo el PDF, aunque sea de los que sirven a varios bancos (Banco vacio)
+                    a.Layout = a.Hoja.LayoutPdf; a.Deteccion.Layout = a.Hoja.LayoutPdf; a.Deteccion.Perfil = a.Hoja.LayoutPdf.Nombre;
+                    if (!string.IsNullOrEmpty(a.Hoja.LayoutPdf.Banco)) { a.Deteccion.Banco = a.Hoja.LayoutPdf.Banco; a.Deteccion.Confianza = Math.Max(a.Deteccion.Confianza, 2); }
+                }
                 a.BancoSeguro = a.Deteccion.Confianza >= 2 && a.Deteccion.Banco.Length > 0;
                 a.Notas.AddRange(a.Deteccion.Notas);
                 a.Resultado = BancoArchivo.Interpretar(a.Hoja.Filas, a.Deteccion.Mapa);
                 if (a.Resultado.Errores.Count > 0) { a.Estado = EstadoArchivo.Error; a.Chip = "No se pudo leer"; a.Mensaje = a.Resultado.Errores[0]; return a; }
                 a.Notas.AddRange(a.Resultado.Avisos);
+
+                // Comprobante de lectura: el del lector (paginas, totales que declara el documento) mas lo que vio Interpretar (descartados, saldo corrido).
+                var comp = a.Hoja.Comprobante ?? new Comprobante();
+                for (int h = 1; h < hojas.Count; h++) if (hojas[h].Filas.Count > 0) comp.HojasIgnoradas.Add(hojas[h].Nombre);
+                comp.Absorber(a.Resultado.Comprobante);
+                comp.Evaluar();
+                a.Comprobante = comp;
+                a.Incompleto = comp.TextoNoCuadra;
+                if (a.Hoja.LayoutPdf == null) a.Notas.AddRange(comp.Confirmaciones);       // los PDF ya dejaron sus confirmaciones al leerse
 
                 // un grupo por cuenta que dice el archivo
                 foreach (var g in a.Resultado.Movs.GroupBy(m => m.CuentaArchivo ?? ""))
@@ -127,11 +146,14 @@ namespace BrosLMV.Bancos.Carga
             if (a.Layout == null) { a.Estado = EstadoArchivo.SinLayout; a.Chip = "Sin layout"; return; }
             if (a.Grupos.Any(g => g.Cuenta == null)) { a.Estado = EstadoArchivo.Revisar; a.Chip = a.Grupos.Count > 1 ? "Falta elegir cuentas" : "Elige la cuenta"; return; }
             if (a.TotalNuevos == 0) { a.Estado = EstadoArchivo.YaCargado; a.Chip = "Ya cargado"; return; }
+            if (a.Incompleto.Length > 0 && !a.CargarSinComprobar) { a.Estado = EstadoArchivo.NoCuadra; a.Chip = "No cuadra"; return; }
+            bool sinVerificar = a.Comprobante != null && a.Comprobante.Estado == ComprobanteEstado.SinVerificar;
+            if (sinVerificar && !a.CargarSinComprobar) { a.Estado = EstadoArchivo.SinVerificar; a.Chip = "Sin verificar"; return; }
             if (a.Grupos.Any(g => !g.Confirmada)) { a.Estado = EstadoArchivo.Revisar; a.Chip = "Confirma la cuenta"; return; }
             if (a.Grupos.Any(g => g.AvisoContinuidad.Length > 0 && !g.ContinuidadConfirmada)) { a.Estado = EstadoArchivo.Revisar; a.Chip = "El saldo no continúa"; return; }
             if (r != null && r.RupturasSaldo > 0) { a.Estado = EstadoArchivo.Revisar; a.Chip = "El saldo no cuadra"; return; }
             if (r != null && r.Movs.Count == 500) { a.Estado = EstadoArchivo.Revisar; a.Chip = "Tope de 500 movimientos"; return; }
-            a.Estado = EstadoArchivo.Listo; a.Chip = "Listo";
+            a.Estado = EstadoArchivo.Listo; a.Chip = a.Incompleto.Length > 0 ? "Listo · no cuadra" : (sinVerificar ? "Listo · sin comprobar" : "Listo");
         }
 
         public static void Asignar(AnalisisArchivo a, GrupoCuenta g, CuentaBanco cuenta, BuscarExistentes existentes, BuscarSaldoPrevio saldoPrevio = null)

@@ -50,6 +50,8 @@ namespace BrosLMV.BancosUI
 
             _ventana = new VentanaPrincipal(ctx);
             MainWindow = _ventana;
+            string tam = Environment.GetEnvironmentVariable("BROSLMV_BANCOS_TAMANO");      // solo para capturas, p. ej. 900x600
+            if (!string.IsNullOrEmpty(tam) && tam.Split('x').Length == 2) { _ventana.Width = double.Parse(tam.Split('x')[0]); _ventana.Height = double.Parse(tam.Split('x')[1]); }
             _ventana.Show();
 
             string foto = Environment.GetEnvironmentVariable("BROSLMV_BANCOS_SHOT");
@@ -64,6 +66,11 @@ namespace BrosLMV.BancosUI
                     string pagina = Environment.GetEnvironmentVariable("BROSLMV_BANCOS_PAGINA");
                     Window quien = _ventana;
                     if (pagina == "layouts") { _ventana.AbrirLayouts(); }
+                    else if (pagina == "descartados")
+                    {
+                        var sel = _ventana.Bandeja.Seleccionado;
+                        if (sel != null && sel.Comprobante != null) { var vd = _ventana.Bandeja.VerDescartados(sel); vd.UpdateLayout(); quien = vd; }
+                    }
                     else if (pagina == "editor")
                     {
                         string filtro = (Environment.GetEnvironmentVariable("BROSLMV_BANCOS_MUESTRA") ?? "").ToLowerInvariant();
