@@ -18,6 +18,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Windows;
+using BrosLMV.DescargasUI.Controles;
 using System.Windows.Controls;
 using System.Windows.Media;
 using BrosLMV.Descargas.Datos;
@@ -35,14 +36,14 @@ namespace BrosLMV.DescargasUI
         private readonly TextBlock _msg = new TextBlock();
         public bool Cambio { get; private set; }
 
-        private static readonly Brush Tinta = new SolidColorBrush(Color.FromRgb(22, 38, 58));
-        private static readonly Brush Suave = new SolidColorBrush(Color.FromRgb(71, 85, 105));
+        private static readonly Brush Tinta = Ui.Pincel("PincelTexto");
+        private static readonly Brush Suave = Ui.Pincel("PincelTexto2");
 
         public TerceroCuentasWindow(SqlConnection conn, string rfc, ContaTerceroFila t)
         {
             _conn = conn; _rfc = rfc; _t = t; _cuentas = ContaDatos.ObtenerCuentas(conn, rfc, true);
             Title = "Cuentas de " + (string.IsNullOrWhiteSpace(t.Nombre) ? t.Rfc : t.Nombre);
-            Width = 760; Height = 560; MinWidth = 700; WindowStartupLocation = WindowStartupLocation.CenterOwner; Background = new SolidColorBrush(Color.FromRgb(244, 246, 249));
+            Width = 760; Height = 560; MinWidth = 700; WindowStartupLocation = WindowStartupLocation.CenterOwner; Background = Ui.Pincel("PincelLienzo");
             var raiz = new StackPanel { Margin = new Thickness(22) };
             raiz.Children.Add(new TextBlock { Text = string.IsNullOrWhiteSpace(t.Nombre) ? "(sin nombre)" : t.Nombre, FontSize = 17, FontWeight = FontWeights.SemiBold, Foreground = Tinta });
             raiz.Children.Add(new TextBlock { Text = (string.IsNullOrEmpty(t.Rfc) ? "Sin RFC" : t.Rfc) + " · " + t.Tipo + " · " + t.NumCfdi + " CFDI" + (t.Origen == "CFDI" ? " · no está en Contabilidad" : ""), Foreground = Suave, Margin = new Thickness(0, 2, 0, 12) });
@@ -125,12 +126,12 @@ namespace BrosLMV.DescargasUI
         {
             string rol = _rol.SelectedItem as string, mon = (_moneda.Text ?? "").Trim().ToUpperInvariant(), cuenta = CodigoElegido();
             var (err, aviso) = ContaDatos.Validar(_conn, _rfc, rol, mon, cuenta);
-            if (err != null) { _msg.Text = err; _msg.Foreground = Brushes.Firebrick; return; }
+            if (err != null) { _msg.Text = err; _msg.Foreground = Ui.Pincel("PincelCritico"); return; }
             ContaDatos.GuardarAsignacion(_conn, _rfc, _t.Clave, rol, mon, cuenta);
             _t.Asignaciones.RemoveAll(a => a.Rol == rol && a.Moneda == mon);
             _t.Asignaciones.Add(new ContaAsignacion { Rol = rol, Moneda = mon, Cuenta = cuenta, Origen = "Manual" });
             Cambio = true; Refrescar();
-            _msg.Text = "Guardada." + (aviso != null ? " Aviso: " + aviso : ""); _msg.Foreground = aviso != null ? Brushes.DarkGoldenrod : Brushes.SeaGreen;
+            _msg.Text = "Guardada." + (aviso != null ? " Aviso: " + aviso : ""); _msg.Foreground = aviso != null ? Ui.Pincel("PincelAviso") : Ui.Pincel("PincelOk");
         }
 
         private void Quitar()

@@ -31,7 +31,7 @@ namespace BrosLMV.DescargasUI
         {
             if (string.IsNullOrWhiteSpace(TxtConn.Text))
             {
-                MessageBox.Show(this, "Escribe la cadena de conexión.", "Falta información", MessageBoxButton.OK, MessageBoxImage.Warning);
+                MessageBox.Show(this, "Escribe la conexión a la base de datos.", "Falta información", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
             Resultado = new Configuracion { CadenaConexion = TxtConn.Text.Trim() };

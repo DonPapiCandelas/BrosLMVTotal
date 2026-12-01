@@ -1,0 +1,61 @@
+<UserControl x:Class="BrosLMV.DescargasUI.Paginas.PaginaAvanzado"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ui="clr-namespace:BrosLMV.DescargasUI.Controles">
+  <Grid Margin="0,14,0,0">
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="*"/>
+    </Grid.RowDefinitions>
+
+    <StackPanel Grid.Row="0" Orientation="Horizontal">
+      <RadioButton x:Name="TabBase" Content="Base de datos y respaldo" GroupName="TabsAvanzado" Style="{StaticResource Pestana}" IsChecked="True" Checked="Tab_Checked"/>
+      <RadioButton x:Name="TabIndicadores" Content="Indicadores propios" GroupName="TabsAvanzado" Style="{StaticResource Pestana}" Checked="Tab_Checked"/>
+      <RadioButton x:Name="TabTerceros" Content="Terceros y cuentas" GroupName="TabsAvanzado" Style="{StaticResource Pestana}" Checked="Tab_Checked"/>
+    </StackPanel>
+
+    <!-- Base de datos y respaldo -->
+    <ScrollViewer x:Name="VistaBase" Grid.Row="1" VerticalScrollBarVisibility="Auto" Margin="0,18,0,0">
+      <StackPanel MaxWidth="640" HorizontalAlignment="Left">
+        <TextBlock Text="Base de datos de Descargas" Style="{StaticResource TextoSubtitulo}"/>
+        <TextBlock x:Name="LblConexion" Style="{StaticResource TextoMono}" Margin="0,8,0,0"/>
+        <Button Style="{StaticResource Ghost}" Content="Cambiar conexión…" HorizontalAlignment="Left" Margin="0,12,0,0" Click="BtnCambiarConexion_Click"
+                ToolTip="Apunta la aplicación a otra base de datos SQL Server. El cambio se aplica al volver a abrirla."/>
+
+        <TextBlock Text="Respaldo de las empresas" Style="{StaticResource TextoSubtitulo}" Margin="0,34,0,0"/>
+        <TextBlock Text="Incluye la e.firma, las contraseñas y las carpetas. Queda protegido con una contraseña que tú eliges." Style="{StaticResource TextoSecundario}" Margin="0,4,0,0"/>
+        <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+          <Button Style="{StaticResource Ghost}" ui:Ui.Glifo="&#xE74E;" Content="Guardar respaldo…" Margin="0,0,8,0" Click="BtnExportar_Click"/>
+          <Button Style="{StaticResource Ghost}" ui:Ui.Glifo="&#xE8E5;" Content="Restaurar respaldo…" Click="BtnImportar_Click"
+                  ToolTip="Por ejemplo, en un equipo nuevo."/>
+        </StackPanel>
+      </StackPanel>
+    </ScrollViewer>
+
+    <!-- Indicadores propios -->
+    <Grid x:Name="VistaIndicadores" Grid.Row="1" Margin="0,18,0,0" Visibility="Collapsed">
+      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+      <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
+        <Button Style="{StaticResource Primary}" ui:Ui.Glifo="&#xE710;" Content="Nuevo indicador" Margin="0,0,8,0" Click="BtnNuevoIndicador_Click"
+                ToolTip="Escribe una consulta SQL de solo lectura sobre los comprobantes de este equipo."/>
+        <Button Style="{StaticResource Ghost}" ui:Ui.Glifo="&#xE70F;" Content="Editar" Margin="0,0,8,0" Click="BtnEditarIndicador_Click"/>
+        <Button Style="{StaticResource Danger}" ui:Ui.Glifo="&#xE74D;" Content="Eliminar" Click="BtnEliminarIndicador_Click"/>
+      </StackPanel>
+      <Border Grid.Row="1" Style="{StaticResource Tarjeta}" Padding="0">
+        <Grid>
+          <DataGrid x:Name="GridIndicadores" IsReadOnly="True" SelectionMode="Single" MouseDoubleClick="GridIndicadores_MouseDoubleClick">
+            <DataGrid.Columns>
+              <DataGridTextColumn Header="Nombre" Binding="{Binding Nombre}" Width="*" ElementStyle="{StaticResource CeldaTexto}"/>
+              <DataGridTextColumn Header="Qué revisa" Binding="{Binding Descripcion}" Width="2*" ElementStyle="{StaticResource CeldaAtenuada}"/>
+              <DataGridTextColumn Header="Importancia" Binding="{Binding NivelTexto}" Width="150" ElementStyle="{StaticResource CeldaAtenuada}"/>
+            </DataGrid.Columns>
+          </DataGrid>
+          <ui:EstadoVacio x:Name="VacioIndicadores" Visibility="Collapsed" Glifo="&#xE7BA;" Titulo="Todavía no hay indicadores propios" Texto="Crea uno con una consulta SQL de solo lectura; aparecerá junto a los demás en Reportes."/>
+        </Grid>
+      </Border>
+    </Grid>
+
+    <!-- Terceros y cuentas (solo si la empresa usa Contabilidad) -->
+    <ContentControl x:Name="VistaTerceros" Grid.Row="1" Margin="0,18,0,0" Visibility="Collapsed" IsTabStop="False"/>
+  </Grid>
+</UserControl>

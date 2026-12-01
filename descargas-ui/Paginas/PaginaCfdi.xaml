@@ -6,126 +6,132 @@
     <Grid.RowDefinitions>
       <RowDefinition Height="Auto"/>
       <RowDefinition Height="Auto"/>
+      <RowDefinition Height="Auto"/>
       <RowDefinition Height="*"/>
       <RowDefinition Height="Auto"/>
     </Grid.RowDefinitions>
 
-    <ui:EncabezadoPagina Grid.Row="0" Titulo="CFDI" Subtitulo="Historial de comprobantes de la empresa activa. Marca los que quieras exportar o copiar; con Comercial Pro también convertirlos en documentos.">
-      <StackPanel Orientation="Horizontal">
-        <Button Style="{StaticResource Ghost}" ui:Ui.Glifo="&#xE7B3;" Content="Ver detalle" Margin="0,0,8,0" Click="BtnDetalle_Click"/>
-        <Button Style="{StaticResource Ghost}" ui:Ui.Glifo="&#xE8F1;" Content="Archivar" Margin="0,0,8,0" Click="BtnArchivar_Click" ToolTip="Oculta o muestra el CFDI seleccionado del historial diario"/>
-        <Button Style="{StaticResource Ghost}" ui:Ui.Glifo="&#xE896;" Content="Copiar XML" Margin="0,0,8,0" Click="BtnDescargarXml_Click" ToolTip="Copia los XML marcados a una carpeta a tu elección"/>
-        <Button Style="{StaticResource Ghost}" ui:Ui.Glifo="&#xE74E;" Content="Excel" Margin="0,0,8,0" Click="BtnExportarExcel_Click" ToolTip="Genera un libro .xlsx con formato ejecutivo, autofiltro y totales"/>
-        <Button x:Name="BtnCrearDocumentos" Style="{StaticResource Primary}" ui:Ui.Glifo="&#xE8A5;" Content="Crear documentos" Click="BtnCrearDocumento_Click" ToolTip="Abre la ventana para convertir los CFDI recibidos marcados en compras o gastos de Comercial"/>
-      </StackPanel>
-    </ui:EncabezadoPagina>
+    <ui:EncabezadoPagina Grid.Row="0" Titulo="Comprobantes"/>
 
-    <!-- Filtros -->
-    <Border Grid.Row="1" Style="{StaticResource Tarjeta}" Margin="0,20,0,14" Padding="20,6,20,14">
-      <StackPanel>
-        <Grid>
-          <StackPanel Orientation="Horizontal">
-            <RadioButton x:Name="TabRecibidos" Content="Recibidos" GroupName="Tipo" Style="{StaticResource Pestana}" IsChecked="True" Checked="Filtro_Changed" ToolTip="Gastos y compras: los CFDI que te emitieron"/>
-            <RadioButton x:Name="TabEmitidos" Content="Emitidos" GroupName="Tipo" Style="{StaticResource Pestana}" Checked="Filtro_Changed" ToolTip="Ingresos y facturación: los CFDI que tú emitiste"/>
-          </StackPanel>
-          <TextBlock x:Name="LblConteo" HorizontalAlignment="Right" VerticalAlignment="Center" Style="{StaticResource TextoSecundario}" FontWeight="SemiBold"/>
-        </Grid>
-        <Border Height="1" Background="{StaticResource PincelBorde}" Margin="-20,0,-20,14"/>
-        <WrapPanel>
-          <TextBox x:Name="TxtBuscar" Width="270" Margin="0,0,10,8" ui:Ui.Marca="Buscar por UUID, RFC, nombre, folio o importe" TextChanged="Filtro_Changed"/>
-          <ComboBox x:Name="CmbRangoFecha" Width="170" Margin="0,0,10,8" SelectionChanged="CmbRangoFecha_SelectionChanged">
-            <ComboBoxItem Content="Todo el historial" Tag="todos" IsSelected="True"/>
-            <ComboBoxItem Content="Este mes" Tag="este_mes"/>
-            <ComboBoxItem Content="Mes anterior" Tag="mes_anterior"/>
-            <ComboBoxItem Content="Año actual" Tag="anio_actual"/>
-            <ComboBoxItem Content="Últimos 30 días" Tag="ultimos_30"/>
-            <ComboBoxItem Content="Personalizado" Tag="personalizado"/>
-          </ComboBox>
-          <DatePicker x:Name="DpDesde" Width="150" Margin="0,0,6,8" SelectedDateChanged="Fecha_SelectedDateChanged" ToolTip="Desde"/>
-          <TextBlock Text="–" VerticalAlignment="Center" Margin="0,0,6,8" Foreground="{StaticResource PincelTexto3}"/>
-          <DatePicker x:Name="DpHasta" Width="150" Margin="0,0,14,8" SelectedDateChanged="Fecha_SelectedDateChanged" ToolTip="Hasta"/>
-          <ComboBox x:Name="CmbEstatus" Width="150" Margin="0,0,10,8" SelectedIndex="0" SelectionChanged="Filtro_Changed">
-            <ComboBoxItem Content="Todos los estatus" Tag=""/>
-            <ComboBoxItem Content="Vigente" Tag="Vigente"/>
-            <ComboBoxItem Content="Cancelado" Tag="Cancelado"/>
-          </ComboBox>
-          <ComboBox x:Name="CmbTipo" Width="160" Margin="0,0,16,8" SelectedIndex="0" SelectionChanged="Filtro_Changed">
-            <ComboBoxItem Content="Todos los tipos" Tag=""/>
-            <ComboBoxItem Content="Ingreso (I)" Tag="I"/>
-            <ComboBoxItem Content="Egreso (E)" Tag="E"/>
-            <ComboBoxItem Content="Nómina (N)" Tag="N"/>
-            <ComboBoxItem Content="Traslado (T)" Tag="T"/>
-            <ComboBoxItem Content="Pago (P)" Tag="P"/>
-          </ComboBox>
-          <CheckBox x:Name="ChkOcultarNominas" Content="Ocultar nóminas" VerticalAlignment="Center" Margin="0,0,16,8" Checked="Filtro_Changed" Unchecked="Filtro_Changed" ToolTip="Oculta los recibos de nómina individual para no saturar la vista"/>
-          <CheckBox x:Name="ChkArchivados" Content="Incluir archivados" VerticalAlignment="Center" Margin="0,0,0,8" Checked="Filtro_Changed" Unchecked="Filtro_Changed"/>
-        </WrapPanel>
+    <!-- Barra superior: buscador, recibidos/emitidos, mes y filtros -->
+    <Grid Grid.Row="1" Margin="0,20,0,0">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/>
+      </Grid.ColumnDefinitions>
+      <TextBox x:Name="TxtBuscar" Grid.Column="0" Width="360" VerticalAlignment="Center" ui:Ui.Marca="Buscar por RFC, nombre, folio o UUID" TextChanged="Filtro_Changed"/>
+      <StackPanel Grid.Column="1" Orientation="Horizontal" Margin="22,0,0,0" VerticalAlignment="Center">
+        <RadioButton x:Name="TabRecibidos" Content="Recibidos" GroupName="Tipo" Style="{StaticResource Pestana}" IsChecked="True" Checked="Filtro_Changed" ToolTip="Gastos y compras: los comprobantes que te emitieron"/>
+        <RadioButton x:Name="TabEmitidos" Content="Emitidos" GroupName="Tipo" Style="{StaticResource Pestana}" Checked="Filtro_Changed" ToolTip="Ingresos y facturación: los comprobantes que tú emitiste"/>
       </StackPanel>
+      <ComboBox x:Name="CmbMes" Grid.Column="2" Width="190" Margin="12,0,0,0" VerticalAlignment="Center" SelectionChanged="CmbMes_SelectionChanged"/>
+      <ToggleButton x:Name="BtnFiltros" Grid.Column="3" Margin="12,0,0,0" VerticalAlignment="Center" Cursor="Hand" Checked="BtnFiltros_Changed" Unchecked="BtnFiltros_Changed">
+        <ToggleButton.Template>
+          <ControlTemplate TargetType="ToggleButton">
+            <Border x:Name="Caja" CornerRadius="{StaticResource RadioControl}" Padding="14,0" Height="36" Background="{StaticResource PincelSuperficie}" BorderBrush="{StaticResource PincelBordeFuerte}" BorderThickness="1">
+              <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <TextBlock Text="Filtros" FontWeight="SemiBold" Foreground="{StaticResource PincelTexto}"/>
+                <TextBlock x:Name="Flecha" Text="&#xE70D;" FontFamily="{StaticResource FuenteIconos}" FontSize="9" Foreground="{StaticResource PincelTexto2}" Margin="8,2,0,0" VerticalAlignment="Center"/>
+              </StackPanel>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Caja" Property="Background" Value="{StaticResource PincelSuperficieHover}"/></Trigger>
+              <Trigger Property="IsChecked" Value="True">
+                <Setter TargetName="Caja" Property="BorderBrush" Value="{StaticResource PincelAcento}"/>
+                <Setter TargetName="Flecha" Property="Text" Value="&#xE70E;"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </ToggleButton.Template>
+      </ToggleButton>
+    </Grid>
+
+    <!-- Filtros adicionales (plegados) -->
+    <Border x:Name="PanelFiltros" Grid.Row="2" Margin="0,12,0,0" Padding="0,2,0,0" Visibility="Collapsed">
+      <WrapPanel>
+        <ComboBox x:Name="CmbEstatus" Width="150" Margin="0,0,10,8" SelectedIndex="0" SelectionChanged="Filtro_Changed">
+          <ComboBoxItem Content="Todos los estatus" Tag=""/>
+          <ComboBoxItem Content="Vigente" Tag="Vigente"/>
+          <ComboBoxItem Content="Cancelado" Tag="Cancelado"/>
+        </ComboBox>
+        <ComboBox x:Name="CmbTipo" Width="170" Margin="0,0,16,8" SelectedIndex="0" SelectionChanged="Filtro_Changed">
+          <ComboBoxItem Content="Todos los tipos" Tag=""/>
+          <ComboBoxItem Content="Ingreso" Tag="I"/>
+          <ComboBoxItem Content="Egreso" Tag="E"/>
+          <ComboBoxItem Content="Nómina" Tag="N"/>
+          <ComboBoxItem Content="Traslado" Tag="T"/>
+          <ComboBoxItem Content="Pago" Tag="P"/>
+        </ComboBox>
+        <TextBlock Text="Del" VerticalAlignment="Center" Margin="0,0,6,8" Foreground="{StaticResource PincelTexto2}"/>
+        <DatePicker x:Name="DpDesde" Width="150" Margin="0,0,10,8" SelectedDateChanged="Fecha_SelectedDateChanged"/>
+        <TextBlock Text="al" VerticalAlignment="Center" Margin="0,0,6,8" Foreground="{StaticResource PincelTexto2}"/>
+        <DatePicker x:Name="DpHasta" Width="150" Margin="0,0,18,8" SelectedDateChanged="Fecha_SelectedDateChanged"/>
+        <CheckBox x:Name="ChkOcultarNominas" Content="Ocultar nóminas" VerticalAlignment="Center" Margin="0,0,16,8" Checked="Filtro_Changed" Unchecked="Filtro_Changed" ToolTip="Oculta los recibos de nómina individual para no saturar la vista."/>
+        <CheckBox x:Name="ChkArchivados" Content="Incluir archivados" VerticalAlignment="Center" Margin="0,0,0,8" Checked="Filtro_Changed" Unchecked="Filtro_Changed"/>
+      </WrapPanel>
     </Border>
 
     <!-- Tabla -->
-    <Border Grid.Row="2" Style="{StaticResource Tarjeta}" Padding="0">
+    <Border Grid.Row="3" Style="{StaticResource Tarjeta}" Padding="0" Margin="0,8,0,0">
       <Grid>
         <DataGrid x:Name="GridCfdi" IsReadOnly="True" SelectionMode="Single" SelectionUnit="FullRow" MouseDoubleClick="GridCfdi_MouseDoubleClick">
+          <DataGrid.ContextMenu>
+            <ContextMenu>
+              <MenuItem Header="Ver detalle" Click="MenuDetalle_Click"/>
+              <MenuItem Header="Archivar o mostrar de nuevo" Click="MenuArchivar_Click" ToolTip="Oculta o muestra el comprobante del historial diario."/>
+              <MenuItem Header="Copiar UUID" Click="MenuCopiarUuid_Click"/>
+            </ContextMenu>
+          </DataGrid.ContextMenu>
           <DataGrid.Columns>
             <DataGridCheckBoxColumn Header="" Binding="{Binding Seleccionado, UpdateSourceTrigger=PropertyChanged}" Width="44" IsReadOnly="False" ElementStyle="{StaticResource CeldaCasilla}" EditingElementStyle="{StaticResource CeldaCasilla}"/>
-            <DataGridTextColumn Header="FECHA" Binding="{Binding FechaEmision}" Width="104" ElementStyle="{StaticResource CeldaTexto}"/>
-            <DataGridTextColumn Header="SERIE / FOLIO" Binding="{Binding SerieFolio}" Width="130" ElementStyle="{StaticResource CeldaAtenuadaMono}"/>
-            <DataGridTemplateColumn Header="CONTRAPARTE" Width="*" MinWidth="240">
+            <DataGridTextColumn Header="Fecha" Binding="{Binding FechaEmision}" Width="104" ElementStyle="{StaticResource CeldaTexto}"/>
+            <DataGridTemplateColumn x:Name="ColContraparte" Header="Emisor" Width="*" MinWidth="260">
               <DataGridTemplateColumn.CellTemplate>
                 <DataTemplate>
                   <StackPanel VerticalAlignment="Center">
                     <TextBlock Text="{Binding NombreContraparte}" TextTrimming="CharacterEllipsis" FontWeight="SemiBold"/>
-                    <TextBlock Text="{Binding Contraparte}" Style="{StaticResource TextoMono}" FontSize="11"/>
+                    <TextBlock Text="{Binding RfcDebajo}" Style="{StaticResource TextoMono}" FontSize="11"/>
                   </StackPanel>
                 </DataTemplate>
               </DataGridTemplateColumn.CellTemplate>
             </DataGridTemplateColumn>
-            <DataGridTextColumn Header="TIPO" Binding="{Binding TipoComprobante}" Width="58" ElementStyle="{StaticResource CeldaTexto}"/>
-            <DataGridTextColumn Header="SUBTOTAL" Binding="{Binding Subtotal}" Width="120" ElementStyle="{StaticResource CeldaNumero}"/>
-            <DataGridTextColumn Header="IVA" Binding="{Binding IVA}" Width="110" ElementStyle="{StaticResource CeldaNumero}"/>
-            <DataGridTextColumn Header="TOTAL" Binding="{Binding Total}" Width="130" ElementStyle="{StaticResource CeldaNumero}"/>
-            <DataGridTextColumn Header="MON." Binding="{Binding Moneda}" Width="66" ElementStyle="{StaticResource CeldaAtenuada}"/>
-            <DataGridTextColumn Header="MÉTODO" Binding="{Binding MetodoPago}" Width="84" ElementStyle="{StaticResource CeldaAtenuada}"/>
-            <DataGridTextColumn Header="FORMA" Binding="{Binding FormaPago}" Width="70" ElementStyle="{StaticResource CeldaAtenuada}"/>
-            <DataGridTemplateColumn Header="ESTATUS" Width="104">
+            <DataGridTextColumn Header="Folio" Binding="{Binding SerieFolio}" Width="130" ElementStyle="{StaticResource CeldaAtenuadaMono}"/>
+            <DataGridTemplateColumn Header="Estatus" Width="110">
               <DataGridTemplateColumn.CellTemplate>
                 <DataTemplate>
-                  <Border>
-                    <Border.Style>
-                      <Style TargetType="Border" BasedOn="{StaticResource PastillaOk}">
+                  <TextBlock Text="{Binding EstatusSat}" VerticalAlignment="Center">
+                    <TextBlock.Style>
+                      <Style TargetType="TextBlock">
+                        <Setter Property="Foreground" Value="{StaticResource PincelTexto2}"/>
                         <Style.Triggers>
                           <DataTrigger Binding="{Binding EstatusSat}" Value="Cancelado">
-                            <Setter Property="Background" Value="{StaticResource PincelCriticoFondo}"/>
-                            <Setter Property="BorderBrush" Value="{StaticResource PincelCriticoBorde}"/>
-                            <Setter Property="TextElement.Foreground" Value="{StaticResource PincelCritico}"/>
+                            <Setter Property="Foreground" Value="{StaticResource PincelCritico}"/>
+                            <Setter Property="FontWeight" Value="SemiBold"/>
                           </DataTrigger>
                         </Style.Triggers>
                       </Style>
-                    </Border.Style>
-                    <TextBlock Text="{Binding EstatusSat}"/>
-                  </Border>
+                    </TextBlock.Style>
+                  </TextBlock>
                 </DataTemplate>
               </DataGridTemplateColumn.CellTemplate>
             </DataGridTemplateColumn>
+            <DataGridTextColumn Header="Total" Binding="{Binding Total}" Width="140" ElementStyle="{StaticResource CeldaNumero}"/>
           </DataGrid.Columns>
         </DataGrid>
-        <ui:EstadoVacio x:Name="Vacio" Visibility="Collapsed" Glifo="&#xE721;" Titulo="No hay CFDI con estos filtros" Texto="Prueba con otro periodo o quita algún filtro. Si aún no descargas nada, ve a «Descargas del SAT»."/>
+        <ui:EstadoVacio x:Name="Vacio" Visibility="Collapsed" Glifo="&#xE721;" Titulo="No hay comprobantes con estos filtros" Texto="Prueba con otro mes o quita algún filtro. Si aún no descargas nada, ve a «Descargas del SAT»."/>
       </Grid>
     </Border>
 
-    <!-- Totales del filtro -->
-    <Border Grid.Row="3" Style="{StaticResource Tarjeta}" Margin="0,14,0,0" Padding="22,12">
-      <Grid>
-        <Grid.ColumnDefinitions>
-          <ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/>
-        </Grid.ColumnDefinitions>
-        <StackPanel Grid.Column="0"><TextBlock Text="CFDI EN LA TABLA" Style="{StaticResource TextoRotulo}"/><TextBlock x:Name="LblTotCfdi" FontWeight="SemiBold" FontSize="15" Margin="0,2,0,0" Typography.NumeralAlignment="Tabular"/></StackPanel>
-        <StackPanel Grid.Column="2"><TextBlock Text="SUBTOTAL" Style="{StaticResource TextoRotulo}"/><TextBlock x:Name="LblTotSubtotal" FontWeight="SemiBold" FontSize="15" Margin="0,2,0,0" Typography.NumeralAlignment="Tabular"/></StackPanel>
-        <StackPanel Grid.Column="4"><TextBlock Text="IVA" Style="{StaticResource TextoRotulo}"/><TextBlock x:Name="LblTotIva" FontWeight="SemiBold" FontSize="15" Margin="0,2,0,0" Typography.NumeralAlignment="Tabular"/></StackPanel>
-        <StackPanel Grid.Column="6"><TextBlock Text="RETENCIONES" Style="{StaticResource TextoRotulo}"/><TextBlock x:Name="LblTotRet" FontWeight="SemiBold" FontSize="15" Margin="0,2,0,0" Typography.NumeralAlignment="Tabular"/></StackPanel>
-        <StackPanel Grid.Column="8"><TextBlock Text="TOTAL" Style="{StaticResource TextoRotulo}"/><TextBlock x:Name="LblTotTotal" FontWeight="Bold" FontSize="17" Foreground="{StaticResource PincelAcento}" Margin="0,1,0,0" Typography.NumeralAlignment="Tabular"/></StackPanel>
-      </Grid>
-    </Border>
+    <!-- Barra inferior: resumen y acciones sobre lo seleccionado -->
+    <Grid Grid.Row="4" Margin="0,14,0,0">
+      <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+      <CheckBox x:Name="ChkTodos" Grid.Column="0" Content="Marcar todos" VerticalAlignment="Center" Margin="0,0,18,0" Checked="ChkTodos_Changed" Unchecked="ChkTodos_Changed"/>
+      <TextBlock x:Name="LblResumen" Grid.Column="1" VerticalAlignment="Center" Foreground="{StaticResource PincelTexto2}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+      <StackPanel x:Name="Acciones" Grid.Column="2" Orientation="Horizontal" Visibility="Collapsed">
+        <Button Style="{StaticResource Ghost}" ui:Ui.Glifo="&#xE896;" Content="Copiar XML" Margin="0,0,8,0" Click="BtnDescargarXml_Click" ToolTip="Copia los XML marcados a una carpeta a tu elección."/>
+        <Button Style="{StaticResource Ghost}" ui:Ui.Glifo="&#xE74E;" Content="Excel" Margin="0,0,8,0" Click="BtnExportarExcel_Click" ToolTip="Genera un libro .xlsx con formato, filtros y totales de lo marcado."/>
+        <Button x:Name="BtnCrearDocumentos" Style="{StaticResource Primary}" ui:Ui.Glifo="&#xE8A5;" Content="Crear documento en Comercial" Click="BtnCrearDocumento_Click"
+                ToolTip="Convierte los comprobantes recibidos marcados en compras o gastos de Comercial."/>
+      </StackPanel>
+    </Grid>
   </Grid>
 </UserControl>

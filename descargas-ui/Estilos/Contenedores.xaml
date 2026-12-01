@@ -2,19 +2,17 @@
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
   <!-- Contenedores: tarjetas y pastillas de estado. -->
 
-  <!-- Tarjeta: superficie blanca, borde fino y sombra muy sutil. -->
+  <!-- Tarjeta: superficie blanca y borde fino, sin sombra. -->
   <Style x:Key="Tarjeta" TargetType="Border">
     <Setter Property="Background" Value="{StaticResource PincelSuperficie}"/>
     <Setter Property="CornerRadius" Value="{StaticResource RadioTarjeta}"/>
     <Setter Property="BorderBrush" Value="{StaticResource PincelBorde}"/>
     <Setter Property="BorderThickness" Value="1"/>
     <Setter Property="Padding" Value="{StaticResource PaddingTarjeta}"/>
-    <Setter Property="Effect" Value="{StaticResource SombraTarjeta}"/>
   </Style>
-  <!-- Tarjeta plana: sin sombra, para agrupar dentro de otra tarjeta. -->
+  <!-- Tarjeta plana: fondo apenas distinto, para agrupar. Evitar anidarla dentro de otra tarjeta. -->
   <Style x:Key="TarjetaPlana" TargetType="Border" BasedOn="{StaticResource Tarjeta}">
     <Setter Property="Background" Value="{StaticResource PincelSuperficie2}"/>
-    <Setter Property="Effect" Value="{x:Null}"/>
   </Style>
 
   <!-- Pastillas de estado. El texto hereda el color con TextElement.Foreground:
@@ -71,6 +69,13 @@
   </Style>
   <Style x:Key="BandaInfo" TargetType="Border" BasedOn="{StaticResource Banda}">
     <Setter Property="Background" Value="{StaticResource PincelInfoFondo}"/><Setter Property="BorderBrush" Value="{StaticResource PincelInfoBorde}"/><Setter Property="TextElement.Foreground" Value="{StaticResource PincelInfo}"/>
+  </Style>
+  <!-- Sin fondo ni borde: el número solo, para los conteos que no son alerta. -->
+  <Style x:Key="PastillaSinFondo" TargetType="Border" BasedOn="{StaticResource Pastilla}">
+    <Setter Property="BorderThickness" Value="0"/>
+    <Setter Property="Background" Value="Transparent"/>
+    <Setter Property="TextElement.FontWeight" Value="Normal"/>
+    <Setter Property="TextElement.Foreground" Value="{StaticResource PincelTexto2}"/>
   </Style>
   <Style x:Key="PastillaInfo" TargetType="Border" BasedOn="{StaticResource Pastilla}">
     <Setter Property="Background" Value="{StaticResource PincelInfoFondo}"/>

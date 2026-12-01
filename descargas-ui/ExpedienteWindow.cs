@@ -18,6 +18,7 @@ using System;
 using System.Diagnostics;
 using System.Threading.Tasks;
 using System.Windows;
+using BrosLMV.DescargasUI.Controles;
 using System.Windows.Controls;
 using BrosLMV.Descargas.Datos;
 using Microsoft.Data.SqlClient;
@@ -97,7 +98,7 @@ namespace BrosLMV.DescargasUI
         private void Mensaje(string texto, bool error)
         {
             _estado.Text = texto;
-            _estado.Foreground = error ? System.Windows.Media.Brushes.Firebrick : (System.Windows.Media.Brush)FindResource("PincelTexto2");
+            _estado.Foreground = error ? Ui.Pincel("PincelCritico") : (System.Windows.Media.Brush)FindResource("PincelTexto2");
         }
     }
 }

@@ -65,7 +65,6 @@ namespace BrosLMV.DescargasUI.Paginas
         }
 
         private void Filtro_Changed(object sender, SelectionChangedEventArgs e) { if (IsLoaded) Recalcular(); }
-        private void BtnActualizar_Click(object sender, RoutedEventArgs e) => Recalcular();
 
         private void Recalcular()
         {
@@ -95,7 +94,7 @@ namespace BrosLMV.DescargasUI.Paginas
         private void LimpiarDetalle()
         {
             _actual = null; LblTitulo.Text = "Elige un indicador"; LblDescripcion.Text = "";
-            Rejilla.ItemsSource = null; BtnExcel.IsEnabled = false; BtnEditar.Visibility = BtnEliminar.Visibility = Visibility.Collapsed;
+            Rejilla.ItemsSource = null; BtnExcel.IsEnabled = false;
         }
 
         private void PintarLista()
@@ -144,7 +143,6 @@ namespace BrosLMV.DescargasUI.Paginas
             PintarLista();
             LblTitulo.Text = d.Nombre;
             LblDescripcion.Text = d.Descripcion;
-            BtnEditar.Visibility = BtnEliminar.Visibility = d.EsPersonalizado ? Visibility.Visible : Visibility.Collapsed;
             if (_errores.TryGetValue(d.Clave, out var err))
             {
                 Rejilla.ItemsSource = null; BtnExcel.IsEnabled = false; Vacio.Visibility = Visibility.Visible;
@@ -165,12 +163,12 @@ namespace BrosLMV.DescargasUI.Paginas
             else if (e.PropertyType == typeof(decimal) && e.Column is DataGridTextColumn td) { td.Binding.StringFormat = "N2"; td.ElementStyle = (Style)FindResource("CeldaNumero"); }
             else if (e.Column is DataGridTextColumn tx) tx.ElementStyle = (Style)FindResource(e.PropertyName == "UUID" ? "CeldaAtenuadaMono" : "CeldaTexto");
             if (e.PropertyName == "Detalle") { e.Column.Width = new DataGridLength(1, DataGridLengthUnitType.Star); e.Column.MinWidth = 260; }
-            if (e.PropertyName == "NombreEmisor") { e.Column.Width = 200; e.Column.Header = "EMISOR"; }
-            if (e.PropertyName == "FechaEmision") { e.Column.Header = "FECHA"; e.Column.Width = 104; }
+            if (e.PropertyName == "NombreEmisor") { e.Column.Width = 200; e.Column.Header = "Emisor"; }
+            if (e.PropertyName == "FechaEmision") { e.Column.Header = "Fecha"; e.Column.Width = 104; }
             if (e.PropertyName == "Tipo") e.Column.Width = 92;
             if (e.PropertyName == "Folio") e.Column.Width = 130;
             if (e.PropertyName == "Total") e.Column.Width = 120;
-            if (e.Column.Header is string h && e.PropertyName != "NombreEmisor" && e.PropertyName != "FechaEmision") e.Column.Header = h.ToUpperInvariant();
+            if (e.Column.Header is string h && e.PropertyName != "NombreEmisor" && e.PropertyName != "FechaEmision" && h.Length > 0) e.Column.Header = char.ToUpper(h[0]) + h.Substring(1);
         }
 
         private void Rejilla_MouseDoubleClick(object sender, MouseButtonEventArgs e)
@@ -205,24 +203,6 @@ namespace BrosLMV.DescargasUI.Paginas
                     Process.Start(new ProcessStartInfo { FileName = dlg.FileName, UseShellExecute = true });
             }
             catch (Exception ex) { MessageBox.Show(Ventana, "No se pudo exportar:\n\n" + ex.Message, "Indicadores", MessageBoxButton.OK, MessageBoxImage.Warning); }
-        }
-
-        private void BtnNuevo_Click(object sender, RoutedEventArgs e) => Editar(null);
-        private void BtnEditar_Click(object sender, RoutedEventArgs e) { if (_actual != null && _actual.EsPersonalizado) Editar(_actual); }
-
-        private void Editar(IndicadorDef def)
-        {
-            var (desde, hasta) = Periodo();
-            var ed = new IndicadorEditorWindow(_s.Conn, def, _s.Empresa.RFC, desde, hasta) { Owner = Ventana };
-            if (ed.ShowDialog() == true) { _actual = _defs.FirstOrDefault(x => x.PersonalizadoID == ed.GuardadoID) ?? _actual; Recalcular(); if (ed.GuardadoID > 0) { _actual = _defs.FirstOrDefault(x => x.PersonalizadoID == ed.GuardadoID) ?? _actual; if (_actual != null) Mostrar(_actual); } _s.CalcularResumen(); }
-        }
-
-        private void BtnEliminar_Click(object sender, RoutedEventArgs e)
-        {
-            if (_actual == null || !_actual.EsPersonalizado) return;
-            if (MessageBox.Show(Ventana, "¿Eliminar el indicador «" + _actual.Nombre + "»?", "Indicadores", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
-            Indicadores.EliminarPersonalizado(_s.Conn, _actual.PersonalizadoID);
-            _actual = null; Recalcular();
         }
     }
 }

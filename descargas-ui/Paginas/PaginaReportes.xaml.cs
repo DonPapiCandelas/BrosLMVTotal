@@ -1,4 +1,4 @@
-﻿// BrosLMV - Botones personalizados para CONTPAQi Comercial PRO
+// BrosLMV - Botones personalizados para CONTPAQi Comercial PRO
 // Copyright (C) 2026 Cristofer Candelas Garcia
 //
 // This program is free software: you can redistribute it and/or modify
@@ -78,9 +78,25 @@ namespace BrosLMV.DescargasUI.Paginas
             _rfc = sesion.Empresa.RFC;
             _nombreEmpresa = sesion.Empresa.Nombre;
 
+            // Una lista de reportes en lugar de pestañas: el nombre sale del encabezado de cada pestaña (ocultas).
+            foreach (System.Windows.Controls.TabItem t in Reportes.Items) CmbReporte.Items.Add((string)t.Header);
+            HostIndicadores.Content = new PaginaIndicadores(sesion);
             CargarListaDeMeses();
             CargarTodo();
+            CmbReporte.SelectedIndex = 0;
         }
+
+        // Cambia el reporte visible. El periodo no aplica al expediente y al informe (piden el suyo) ni a los indicadores (traen su propio periodo).
+        private void CmbReporte_SelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
+        {
+            if (CmbReporte.SelectedIndex < 0) return;
+            Reportes.SelectedIndex = CmbReporte.SelectedIndex;
+            string nombre = (string)CmbReporte.SelectedItem;
+            bool usaPeriodo = nombre == "Resumen financiero" || nombre == "Auditoría fiscal e IVA" || nombre == "Usos de CFDI" || nombre == "Informe ejecutivo";
+            PanelPeriodo.Visibility = usaPeriodo ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        private static string Capitalizar(string t) => string.IsNullOrEmpty(t) ? t : char.ToUpper(t[0]) + t.Substring(1);
 
         private void CargarListaDeMeses()
         {
@@ -92,7 +108,7 @@ namespace BrosLMV.DescargasUI.Paginas
                 {
                     Anio = cursor.Year,
                     Mes = cursor.Month,
-                    Texto = cursor.ToString("MMMM yyyy", new CultureInfo("es-MX"))
+                    Texto = Capitalizar(cursor.ToString("MMMM yyyy", new CultureInfo("es-MX")))
                 });
                 cursor = cursor.AddMonths(-1);
             }
@@ -133,12 +149,10 @@ ORDER BY FechaEmision DESC;";
             CmbMes.SelectedIndex = 0;
         }
 
-        private void CmbMes_SelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e) => CargarTodo();
+        private void CmbMes_SelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e) { if (IsLoaded) CargarTodo(); }
 
         private void BtnExpediente_Click(object sender, RoutedEventArgs e) =>
             new ExpedienteWindow(_conn, _rfc, _nombreEmpresa) { Owner = Window.GetWindow(this) }.Show();
-
-        private void BtnActualizar_Click(object sender, RoutedEventArgs e) => CargarTodo();
 
         private void CargarTodo()
         {
@@ -170,15 +184,13 @@ ORDER BY FechaEmision DESC;";
             LblBalanceNeto.Text = Moneda(balanceNeto);
             if (balanceNeto >= 0)
             {
-                LblBalanceNeto.Foreground = new SolidColorBrush(Color.FromRgb(0x16, 0xA3, 0x4A));
+                LblBalanceNeto.Foreground = (Brush)FindResource("PincelOk");
                 LblBalanceNetoSub.Text = "Superávit comercial positivo";
-                CardBorderBalance.BorderBrush = new SolidColorBrush(Color.FromRgb(0x86, 0xEF, 0xAC));
             }
             else
             {
-                LblBalanceNeto.Foreground = new SolidColorBrush(Color.FromRgb(0xDC, 0x26, 0x26));
+                LblBalanceNeto.Foreground = (Brush)FindResource("PincelCritico");
                 LblBalanceNetoSub.Text = "Déficit mensual en compras";
-                CardBorderBalance.BorderBrush = new SolidColorBrush(Color.FromRgb(0xFD, 0xA4, 0xAF));
             }
 
             LblIvaFacturado.Text = Moneda(r.FacturadoIva);
@@ -208,15 +220,13 @@ ORDER BY FechaEmision DESC;";
             LblAuditIvaNeto.Text = Moneda(Math.Abs(ivaNeto));
             if (ivaNeto >= 0)
             {
-                LblAuditIvaNeto.Foreground = new SolidColorBrush(Color.FromRgb(0xDC, 0x26, 0x26));
-                LblAuditIvaNetoSub.Text = "Estimado a CARGO (a pagar al SAT)";
-                CardBorderAuditIva.BorderBrush = new SolidColorBrush(Color.FromRgb(0xFD, 0xA4, 0xAF));
+                LblAuditIvaNeto.Foreground = (Brush)FindResource("PincelCritico");
+                LblAuditIvaNetoSub.Text = "Estimado a cargo (a pagar al SAT)";
             }
             else
             {
-                LblAuditIvaNeto.Foreground = new SolidColorBrush(Color.FromRgb(0x16, 0xA3, 0x4A));
-                LblAuditIvaNetoSub.Text = "Estimado A FAVOR (saldo recuperable)";
-                CardBorderAuditIva.BorderBrush = new SolidColorBrush(Color.FromRgb(0x86, 0xEF, 0xAC));
+                LblAuditIvaNeto.Foreground = (Brush)FindResource("PincelOk");
+                LblAuditIvaNetoSub.Text = "Estimado a favor (saldo recuperable)";
             }
 
             decimal totalIvaRiesgo = riesgoRep.Sum(x => x.IVA);
@@ -415,7 +425,7 @@ ORDER BY FechaEmision DESC;";
             }
             catch (Exception ex)
             {
-                MessageBox.Show(Ventana, "Error al generar el libro de Excel:\n\n" + ex.Message, "Error", MessageBoxButton.OK, MessageBoxImage.Error);
+                MessageBox.Show(Ventana, "No se pudo generar el libro de Excel:\n\n" + ex.Message, "BrosLMV Descargas", MessageBoxButton.OK, MessageBoxImage.Error);
             }
         }
 
@@ -558,7 +568,7 @@ ORDER BY FechaEmision DESC;";
             var facturas = ReportesSql.ObtenerFacturasRiesgoRep(_conn, _rfc, diasMinimos: 60);
             if (facturas.Count == 0)
             {
-                MessageBox.Show(Ventana, "No se detectaron facturas PPD en riesgo (más de 60 días sin REP).", "Auditoría Fiscal", MessageBoxButton.OK, MessageBoxImage.Information);
+                MessageBox.Show(Ventana, "No se detectaron facturas PPD en riesgo (más de 60 días sin REP).", "Auditoría fiscal", MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
             }
 
@@ -630,7 +640,7 @@ ORDER BY FechaEmision DESC;";
             }
             catch (Exception ex)
             {
-                MessageBox.Show(Ventana, "Error al crear archivo de Excel:\n\n" + ex.Message, "Error", MessageBoxButton.OK, MessageBoxImage.Error);
+                MessageBox.Show(Ventana, "No se pudo crear el archivo de Excel:\n\n" + ex.Message, "BrosLMV Descargas", MessageBoxButton.OK, MessageBoxImage.Error);
             }
         }
 

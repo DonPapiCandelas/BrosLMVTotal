@@ -1,4 +1,4 @@
-﻿// BrosLMV - Botones personalizados para CONTPAQi Comercial PRO
+// BrosLMV - Botones personalizados para CONTPAQi Comercial PRO
 // Copyright (C) 2026 Cristofer Candelas Garcia
 //
 // This program is free software: you can redistribute it and/or modify
@@ -49,8 +49,7 @@ namespace BrosLMV.DescargasUI.Paginas
             Loaded += (s, e) => Cargar();
         }
 
-        private void BtnActualizar_Click(object sender, RoutedEventArgs e) => Cargar();
-        private void Tab_Changed(object sender, RoutedEventArgs e) { if (IsLoaded) MostrarTab(); }
+                private void Tab_Changed(object sender, RoutedEventArgs e) { if (IsLoaded) MostrarTab(); }
 
         private void EstiloAviso(string estilo) { Aviso.Style = (Style)FindResource(estilo); Aviso.HorizontalAlignment = HorizontalAlignment.Stretch; }
 
@@ -61,8 +60,8 @@ namespace BrosLMV.DescargasUI.Paginas
             GridDiferencias.Visibility = sin ? Visibility.Collapsed : Visibility.Visible;
             int n = ((sin ? GridSinDocumento.ItemsSource : GridDiferencias.ItemsSource) as System.Collections.ICollection)?.Count ?? 0;
             Vacio.Visibility = n == 0 && _analizado ? Visibility.Visible : Visibility.Collapsed;
-            Vacio.Titulo = sin ? "Todos los CFDI tienen documento" : "Todos los totales coinciden";
-            Vacio.Texto = sin ? "No hay CFDI vigentes de los últimos 6 meses sin vincular a un documento." : "Los documentos vinculados traen el mismo total que su CFDI.";
+            Vacio.Titulo = sin ? "Todos los comprobantes tienen documento" : "Todos los totales coinciden";
+            Vacio.Texto = sin ? "No hay comprobantes vigentes de los últimos 6 meses sin vincular a un documento." : "Los documentos vinculados traen el mismo total que su CFDI.";
         }
 
         private async void Cargar()
@@ -71,7 +70,7 @@ namespace BrosLMV.DescargasUI.Paginas
             if (string.IsNullOrWhiteSpace(emp.ComercialConexionSql))
             {
                 EstiloAviso("BandaAviso");
-                LblResumen.Text = "Esta empresa no tiene configurada la conexión a Comercial. Configúrala en «Empresas y e.firma» → Editar.";
+                LblResumen.Text = "Esta empresa no tiene configurada la conexión a Comercial. Configúrala en Ajustes > Empresas.";
                 return;
             }
             EstiloAviso("BandaNeutra");
@@ -93,9 +92,9 @@ namespace BrosLMV.DescargasUI.Paginas
                 int conSugerencia = r.SinDocumento.Count(x => x.Candidatos.Count > 0);
                 bool todoBien = r.SinDocumento.Count == 0 && r.Diferencias.Count == 0;
                 EstiloAviso(todoBien ? "BandaOk" : "BandaAviso");
-                LblResumen.Text = todoBien ? "Todo vinculado: no hay CFDI sin documento ni totales distintos."
-                    : r.SinDocumento.Count + " CFDI vigente(s) de los últimos 6 meses sin documento (" + conSugerencia + " con documento sugerido); " + r.Diferencias.Count + " documento(s) vinculado(s) con un total distinto al del CFDI.";
-                TabSin.Content = "CFDI sin documento (" + r.SinDocumento.Count + ")";
+                LblResumen.Text = todoBien ? "Todo vinculado: no hay comprobantes sin documento ni totales distintos."
+                    : r.SinDocumento.Count + " comprobante(s) vigente(s) de los últimos 6 meses sin documento (" + conSugerencia + " con documento sugerido); " + r.Diferencias.Count + " documento(s) vinculado(s) con un total distinto al del CFDI.";
+                TabSin.Content = "Sin documento (" + r.SinDocumento.Count + ")";
                 TabDif.Content = "Totales que no coinciden (" + r.Diferencias.Count + ")";
                 _analizado = true; MostrarTab();
             }

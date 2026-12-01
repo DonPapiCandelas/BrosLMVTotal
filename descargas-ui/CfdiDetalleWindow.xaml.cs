@@ -148,7 +148,7 @@ namespace BrosLMV.DescargasUI
 
         private static string Moneda(decimal? valor) => valor?.ToString("N2", CultureInfo.InvariantCulture) ?? "-";
 
-        // ---- En los sistemas (lo que dejo la ultima verificacion de «Mapa de CFDI») ----
+        // ---- En los sistemas (lo que dejó la última comprobación de «Cargar a CONTPAQi») ----
 
         private string _cadenaComercial;
 
@@ -159,7 +159,7 @@ namespace BrosLMV.DescargasUI
                 var empresa = BrosSatDb.ObtenerEmpresas(_conn).FirstOrDefault(e => e.RFC == rfcEmisor || e.RFC == rfcReceptor);
                 if (empresa == null) { PanelSistemas.Visibility = Visibility.Collapsed; return; }
                 var verif = MapaCfdi.ObtenerVerificaciones(_conn, empresa.RFC);
-                if (verif.Count == 0) { ValSistemas.Text = "Todavía no se ha verificado dónde está este CFDI. Usa «Verificar ahora» en «Mapa de CFDI»."; PanelDocsComercial.Visibility = Visibility.Collapsed; PanelPolizas.Visibility = Visibility.Collapsed; return; }
+                if (verif.Count == 0) { ValSistemas.Text = "Todavía no se ha comprobado dónde está este comprobante. Usa «Comprobar ahora» en «Cargar a CONTPAQi»."; PanelDocsComercial.Visibility = Visibility.Collapsed; PanelPolizas.Visibility = Visibility.Collapsed; return; }
 
                 var est = MapaCfdi.ObtenerEstados(_conn, empresa.RFC, uuid);
                 string Linea(string sistema)

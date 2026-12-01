@@ -1,4 +1,4 @@
-﻿// BrosLMV - Botones personalizados para CONTPAQi Comercial PRO
+// BrosLMV - Botones personalizados para CONTPAQi Comercial PRO
 // Copyright (C) 2026 Cristofer Candelas Garcia
 //
 // This program is free software: you can redistribute it and/or modify
@@ -16,6 +16,7 @@
 
 using System;
 using System.Windows;
+using BrosLMV.DescargasUI.Controles;
 using System.Windows.Controls;
 using System.Windows.Media;
 using BrosLMV.Descargas.Datos;
@@ -45,7 +46,7 @@ namespace BrosLMV.DescargasUI
         {
             _conn = conn; _rfc = rfc; _desde = desde; _hasta = hasta; _id = def?.PersonalizadoID ?? 0;
             Title = def == null ? "Nuevo indicador" : "Editar indicador"; Width = 780; Height = 640; MinWidth = 620; MinHeight = 480;
-            WindowStartupLocation = WindowStartupLocation.CenterOwner; Background = new SolidColorBrush(Color.FromRgb(244, 246, 249));
+            WindowStartupLocation = WindowStartupLocation.CenterOwner; Background = Ui.Pincel("PincelLienzo");
             var raiz = new Grid { Margin = new Thickness(22) };
             for (int k = 0; k < 6; k++) raiz.RowDefinitions.Add(new RowDefinition { Height = k == 3 ? new GridLength(1, GridUnitType.Star) : GridLength.Auto });
             Etiquetar(raiz, 0, "Nombre", _nombre);
@@ -55,10 +56,10 @@ namespace BrosLMV.DescargasUI
             _sql.AcceptsReturn = true; _sql.AcceptsTab = true; _sql.FontFamily = new FontFamily("Consolas"); _sql.FontSize = 13; _sql.VerticalScrollBarVisibility = ScrollBarVisibility.Auto; _sql.HorizontalScrollBarVisibility = ScrollBarVisibility.Auto;
             _sql.TextWrapping = TextWrapping.NoWrap; _sql.Text = def?.Sql ?? Ejemplo;
             var cajaSql = new DockPanel();
-            var et = new TextBlock { Text = "Consulta SQL (solo lectura)", FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 8, 0, 4), Foreground = new SolidColorBrush(Color.FromRgb(22, 38, 58)) };
+            var et = new TextBlock { Text = "Consulta SQL (solo lectura)", FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 8, 0, 4), Foreground = Ui.Pincel("PincelTexto") };
             DockPanel.SetDock(et, Dock.Top); cajaSql.Children.Add(et); cajaSql.Children.Add(_sql);
             Grid.SetRow(cajaSql, 3); raiz.Children.Add(cajaSql);
-            _estado.TextWrapping = TextWrapping.Wrap; _estado.Margin = new Thickness(0, 8, 0, 8); _estado.Foreground = new SolidColorBrush(Color.FromRgb(71, 85, 105));
+            _estado.TextWrapping = TextWrapping.Wrap; _estado.Margin = new Thickness(0, 8, 0, 8); _estado.Foreground = Ui.Pincel("PincelTexto2");
             Grid.SetRow(_estado, 4); raiz.Children.Add(_estado);
             var botones = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
             var probar = new Button { Content = "Probar", Style = (Style)FindResource("Ghost"), Margin = new Thickness(0, 0, 8, 0) }; probar.Click += (s, e) => Probar();
@@ -73,20 +74,20 @@ namespace BrosLMV.DescargasUI
         private static void Etiquetar(Grid g, int fila, string texto, Control c)
         {
             var p = new StackPanel { Margin = new Thickness(0, 0, 0, 8) };
-            p.Children.Add(new TextBlock { Text = texto, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 4), Foreground = new SolidColorBrush(Color.FromRgb(22, 38, 58)) });
+            p.Children.Add(new TextBlock { Text = texto, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 4), Foreground = Ui.Pincel("PincelTexto") });
             p.Children.Add(c); Grid.SetRow(p, fila); g.Children.Add(p);
         }
 
         private void Probar()
         {
             string motivo = Indicadores.ValidarSql(_sql.Text);
-            if (motivo != null) { _estado.Text = "✗ " + motivo; return; }
+            if (motivo != null) { _estado.Text = "No se pudo: " + motivo; return; }
             try
             {
                 var t = Indicadores.Ejecutar(_conn, new IndicadorDef { Clave = "PRUEBA", Nombre = "Prueba", Sql = _sql.Text, PersonalizadoID = 0 }, _rfc, _desde, _hasta);
-                _estado.Text = "✓ La consulta corre: " + t.Rows.Count.ToString("N0") + " fila(s) en el periodo elegido" + (t.Columns.Contains("UUID") ? "." : ". (Sin columna UUID no se podrá abrir el detalle.)");
+                _estado.Text = "La consulta funciona: " + t.Rows.Count.ToString("N0") + " fila(s) en el periodo elegido" + (t.Columns.Contains("UUID") ? "." : ". (Sin columna UUID no se podrá abrir el detalle.)");
             }
-            catch (Exception ex) { _estado.Text = "✗ " + ex.Message; }
+            catch (Exception ex) { _estado.Text = "No se pudo: " + ex.Message; }
         }
 
         private void Guardar()
@@ -96,7 +97,7 @@ namespace BrosLMV.DescargasUI
                 GuardadoID = Indicadores.GuardarPersonalizado(_conn, _id, _nombre.Text, _descripcion.Text, _sql.Text, (NivelIndicador)Math.Max(0, _nivel.SelectedIndex));
                 DialogResult = true;
             }
-            catch (Exception ex) { _estado.Text = "✗ " + ex.Message; }
+            catch (Exception ex) { _estado.Text = "No se pudo: " + ex.Message; }
         }
     }
 }

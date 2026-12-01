@@ -3,132 +3,155 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:ui="clr-namespace:BrosLMV.DescargasUI.Controles"
              AllowDrop="True" Background="Transparent" DragOver="Pagina_DragOver" DragLeave="Pagina_DragLeave" Drop="Pagina_Drop">
-  <Grid Margin="32,26,32,24">
-    <Grid.RowDefinitions>
-      <RowDefinition Height="Auto"/>
-      <RowDefinition Height="Auto"/>
-      <RowDefinition Height="*"/>
-    </Grid.RowDefinitions>
-
-    <ui:EncabezadoPagina Grid.Row="0" Titulo="Descargas del SAT" Subtitulo="Pide los CFDI al SAT, revisa cómo van tus solicitudes o carga archivos que ya tengas.">
-      <StackPanel Orientation="Horizontal">
-        <Button Style="{StaticResource Ghost}" ui:Ui.Glifo="&#xE8E5;" Content="Cargar XML o ZIP" Margin="0,0,8,0" Click="BtnCargarXml_Click"
-                ToolTip="Mete CFDI que ya tienes (XML o ZIP del portal del SAT o de un proveedor). También puedes arrastrarlos a esta pantalla."/>
-        <Button Style="{StaticResource Primary}" ui:Ui.Glifo="&#xE896;" Content="Nueva descarga" Click="BtnNuevaSolicitud_Click"/>
-      </StackPanel>
-    </ui:EncabezadoPagina>
-
-    <!-- Resumen -->
-    <Grid Grid.Row="1" Margin="0,22,0,0">
-      <Grid.ColumnDefinitions>
-        <ColumnDefinition Width="*"/><ColumnDefinition Width="14"/><ColumnDefinition Width="*"/><ColumnDefinition Width="14"/><ColumnDefinition Width="*"/>
-      </Grid.ColumnDefinitions>
-      <Border Grid.Column="0" Style="{StaticResource Tarjeta}" Padding="18,16">
-        <StackPanel>
-          <StackPanel Orientation="Horizontal">
-            <Border Style="{StaticResource PastillaInfo}" Padding="8,3"><TextBlock Text="&#xE916;" FontFamily="{StaticResource FuenteIconos}" FontSize="12"/></Border>
-            <TextBlock Text="EN ESPERA DEL SAT" Style="{StaticResource TextoRotulo}" VerticalAlignment="Center" Margin="10,0,0,0"/>
-          </StackPanel>
-          <TextBlock x:Name="CardPendientes" Style="{StaticResource TextoCifra}" Text="0" Margin="0,10,0,2"/>
-          <TextBlock Style="{StaticResource TextoSecundario}" Text="Solicitudes aceptadas que el SAT aún está preparando."/>
-        </StackPanel>
-      </Border>
-      <Border Grid.Column="2" Style="{StaticResource Tarjeta}" Padding="18,16">
-        <StackPanel>
-          <StackPanel Orientation="Horizontal">
-            <Border Style="{StaticResource PastillaOk}" Padding="8,3"><TextBlock Text="&#xE73E;" FontFamily="{StaticResource FuenteIconos}" FontSize="12"/></Border>
-            <TextBlock Text="TERMINADAS" Style="{StaticResource TextoRotulo}" VerticalAlignment="Center" Margin="10,0,0,0"/>
-          </StackPanel>
-          <TextBlock x:Name="CardTerminadas" Style="{StaticResource TextoCifra}" Text="0" Margin="0,10,0,2"/>
-          <TextBlock Style="{StaticResource TextoSecundario}" Text="Paquetes ya descargados y guardados."/>
-        </StackPanel>
-      </Border>
-      <Border Grid.Column="4" Style="{StaticResource Tarjeta}" Padding="18,16">
-        <StackPanel>
-          <StackPanel Orientation="Horizontal">
-            <Border x:Name="PastillaErrores" Style="{StaticResource PastillaNeutra}" Padding="8,3"><TextBlock Text="&#xE7BA;" FontFamily="{StaticResource FuenteIconos}" FontSize="12"/></Border>
-            <TextBlock Text="REQUIEREN REVISIÓN" Style="{StaticResource TextoRotulo}" VerticalAlignment="Center" Margin="10,0,0,0"/>
-          </StackPanel>
-          <TextBlock x:Name="CardErrores" Style="{StaticResource TextoCifra}" Text="0" Margin="0,10,0,2"/>
-          <TextBlock x:Name="LblActividad" Style="{StaticResource TextoSecundario}" Text="Sin incidencias."/>
-        </StackPanel>
-      </Border>
-    </Grid>
-
-    <!-- Solicitudes -->
-    <Border Grid.Row="2" Style="{StaticResource Tarjeta}" Margin="0,18,0,0" Padding="0">
-      <Grid>
+  <Grid>
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+      <Grid Margin="32,26,32,26">
         <Grid.RowDefinitions>
           <RowDefinition Height="Auto"/>
-          <RowDefinition Height="*"/>
+          <RowDefinition Height="Auto"/>
+          <RowDefinition Height="Auto"/>
+          <RowDefinition Height="Auto"/>
+          <RowDefinition Height="Auto"/>
+          <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
-        <Grid Grid.Row="0" Margin="22,16,16,0">
-          <StackPanel Orientation="Horizontal" VerticalAlignment="Bottom">
-            <RadioButton x:Name="TabSolicitudesPendientes" Content="En proceso" GroupName="TabsSolicitudes" Style="{StaticResource Pestana}" IsChecked="True" Checked="FiltroSolicitud_Changed"/>
-            <RadioButton x:Name="TabSolicitudesTerminadas" Content="Terminadas" GroupName="TabsSolicitudes" Style="{StaticResource Pestana}" Checked="FiltroSolicitud_Changed"/>
-            <RadioButton x:Name="TabSolicitudesRechazadas" Content="Rechazadas o con error" GroupName="TabsSolicitudes" Style="{StaticResource Pestana}" Checked="FiltroSolicitud_Changed"/>
-          </StackPanel>
-          <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,0,8">
-            <Button x:Name="BtnRevisarPendientes" Style="{StaticResource Ghost}" ui:Ui.Glifo="&#xE72C;" Content="Revisar pendientes" Margin="0,0,8,0" Click="BtnRevisarPendientes_Click"
-                    ToolTip="Pregunta al SAT por las solicitudes en espera y descarga lo que ya esté listo."/>
-            <Button x:Name="BtnSincronizarComercial" Style="{StaticResource Ghost}" ui:Ui.Glifo="&#xE895;" Content="Sincronizar con Comercial" Margin="0,0,8,0" Click="BtnSincronizarComercial_Click"/>
-            <Button x:Name="BtnCargarContabilidad" Style="{StaticResource Ghost}" ui:Ui.Glifo="&#xE8F1;" Content="Cargar a Contabilidad" Margin="0,0,8,0" Click="BtnCargarContabilidad_Click"
-                    ToolTip="Carga los XML descargados al ADD de CONTPAQi Contabilidad. Clic derecho para configurar la empresa y el usuario."
-                    MouseRightButtonUp="BtnCargarContabilidad_ClicDerecho"/>
-            <Button x:Name="BtnConfigurarContabilidad" Style="{StaticResource Subtle}" ui:Ui.Glifo="&#xE713;" Content="Configurar Contabilidad" Margin="0,0,8,0" Click="BtnConfigurarContabilidad_Click"
-                    ToolTip="Elige la empresa de Contabilidad, el usuario y la contraseña. También está en «Empresas y e.firma» → Editar."/>
-            <Button Style="{StaticResource Subtle}" Content="Limpiar historial" Click="BtnLimpiarSolicitudes_Click" ToolTip="Oculta de esta vista lo antiguo. No borra ningún XML."/>
-          </StackPanel>
-        </Grid>
-        <Border Grid.Row="0" Height="1" Background="{StaticResource PincelBorde}" VerticalAlignment="Bottom"/>
 
-        <Grid Grid.Row="1">
-          <DataGrid x:Name="GridSolicitudes" IsReadOnly="True" SelectionMode="Single" Margin="0,1,0,0">
-            <DataGrid.Columns>
-              <DataGridTemplateColumn Header="SOLICITUD" Width="150">
-                <DataGridTemplateColumn.CellTemplate>
-                  <DataTemplate><TextBlock Text="{Binding IdSolicitudCorto}" ToolTip="{Binding IdSolicitud}" Style="{StaticResource CeldaAtenuadaMono}"/></DataTemplate>
-                </DataGridTemplateColumn.CellTemplate>
-              </DataGridTemplateColumn>
-              <DataGridTextColumn Header="CFDI" Binding="{Binding Tipo}" Width="90" ElementStyle="{StaticResource CeldaTexto}"/>
-              <DataGridTextColumn Header="CONTENIDO" Binding="{Binding TipoSolicitud}" Width="100" ElementStyle="{StaticResource CeldaTexto}"/>
-              <DataGridTextColumn Header="PERIODO" Binding="{Binding Rango}" Width="200" ElementStyle="{StaticResource CeldaTexto}"/>
-              <DataGridTemplateColumn Header="ESTATUS" Width="150">
-                <DataGridTemplateColumn.CellTemplate>
-                  <DataTemplate>
-                    <Border VerticalAlignment="Center">
-                      <Border.Style>
-                        <Style TargetType="Border" BasedOn="{StaticResource PastillaNeutra}">
-                          <Style.Triggers>
-                            <DataTrigger Binding="{Binding EstatusCategoria}" Value="Terminada"><Setter Property="Background" Value="{StaticResource PincelOkFondo}"/><Setter Property="BorderBrush" Value="{StaticResource PincelOkBorde}"/><Setter Property="TextElement.Foreground" Value="{StaticResource PincelOk}"/></DataTrigger>
-                            <DataTrigger Binding="{Binding EstatusCategoria}" Value="Pendiente"><Setter Property="Background" Value="{StaticResource PincelInfoFondo}"/><Setter Property="BorderBrush" Value="{StaticResource PincelInfoBorde}"/><Setter Property="TextElement.Foreground" Value="{StaticResource PincelInfo}"/></DataTrigger>
-                            <DataTrigger Binding="{Binding EstatusCategoria}" Value="Rechazada"><Setter Property="Background" Value="{StaticResource PincelCriticoFondo}"/><Setter Property="BorderBrush" Value="{StaticResource PincelCriticoBorde}"/><Setter Property="TextElement.Foreground" Value="{StaticResource PincelCritico}"/></DataTrigger>
-                          </Style.Triggers>
-                        </Style>
-                      </Border.Style>
-                      <TextBlock Text="{Binding Estatus}"/>
-                    </Border>
-                  </DataTemplate>
-                </DataGridTemplateColumn.CellTemplate>
-              </DataGridTemplateColumn>
-              <DataGridTextColumn Header="ESPERANDO" Binding="{Binding TiempoTranscurrido}" Width="100" ElementStyle="{StaticResource CeldaAtenuada}"/>
-              <DataGridTextColumn Header="CFDI" Binding="{Binding NumeroCFDIs}" Width="70" ElementStyle="{StaticResource CeldaNumero}"/>
-              <DataGridTextColumn Header="PEDIDA" Binding="{Binding Fecha}" Width="140" ElementStyle="{StaticResource CeldaAtenuada}"/>
-              <DataGridTextColumn Header="DETALLE" Binding="{Binding ErrorDescarga}" Width="*" MinWidth="200" ElementStyle="{StaticResource CeldaError}"/>
-            </DataGrid.Columns>
-          </DataGrid>
-          <!-- Estado vacío -->
-          <StackPanel x:Name="Vacio" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed" Margin="0,40,0,0">
-            <TextBlock x:Name="VacioIcono" Text="&#xE73E;" FontFamily="{StaticResource FuenteIconos}" FontSize="30" Foreground="{StaticResource PincelBordeFuerte}" HorizontalAlignment="Center"/>
-            <TextBlock x:Name="VacioTitulo" Style="{StaticResource TextoSubtitulo}" HorizontalAlignment="Center" Margin="0,10,0,0"/>
-            <TextBlock x:Name="VacioTexto" Style="{StaticResource TextoSecundario}" HorizontalAlignment="Center" TextAlignment="Center" MaxWidth="380" Margin="0,4,0,0"/>
+        <ui:EncabezadoPagina Grid.Row="0" Titulo="Descargas del SAT">
+          <StackPanel Orientation="Horizontal">
+            <Button x:Name="BtnRevisar" Style="{StaticResource Ghost}" ui:Ui.Glifo="&#xE72C;" Content="Revisar ahora" Margin="0,0,8,0" Click="BtnRevisar_Click"
+                    ToolTip="Pregunta al SAT por las solicitudes en espera y descarga lo que ya esté listo."/>
+            <Button Style="{StaticResource Primary}" ui:Ui.Glifo="&#xE896;" Content="Nueva descarga" Click="BtnNuevaDescarga_Click"/>
           </StackPanel>
-        </Grid>
+        </ui:EncabezadoPagina>
+
+        <!-- Año y los 12 meses: verde = completo contra el reporte del SAT, ámbar = faltan XML, gris = sin datos o futuro -->
+        <StackPanel Grid.Row="1" Margin="0,24,0,0">
+          <Grid Margin="0,0,0,10">
+            <StackPanel Orientation="Horizontal">
+              <Button Style="{StaticResource Subtle}" ui:Ui.Glifo="&#xE76B;" Padding="8,4" MinHeight="30" Click="BtnAnioAnterior_Click" ToolTip="Año anterior"/>
+              <TextBlock x:Name="LblAnio" Style="{StaticResource TextoTitulo}" VerticalAlignment="Center" Margin="10,0,10,0" MinWidth="56" TextAlignment="Center"/>
+              <Button x:Name="BtnAnioSiguiente" Style="{StaticResource Subtle}" ui:Ui.Glifo="&#xE76C;" Padding="8,4" MinHeight="30" Click="BtnAnioSiguiente_Click" ToolTip="Año siguiente"/>
+            </StackPanel>
+            <Button Style="{StaticResource Subtle}" ui:Ui.Glifo="&#xE74E;" Content="Exportar conciliación (CSV)" HorizontalAlignment="Right" Click="BtnCsv_Click"
+                    ToolTip="Todos los meses: lo que reporta el SAT contra los XML descargados."/>
+          </Grid>
+          <UniformGrid x:Name="FilaMeses" Columns="12"/>
+        </StackPanel>
+
+        <!-- Detalle del mes elegido -->
+        <Border x:Name="DetalleMes" Grid.Row="2" Style="{StaticResource Tarjeta}" Margin="0,18,0,0" Padding="22,18" Visibility="Collapsed">
+          <StackPanel>
+            <Grid>
+              <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+              <StackPanel>
+                <TextBlock x:Name="LblMesTitulo" Style="{StaticResource TextoSubtitulo}"/>
+                <TextBlock x:Name="LblMesDetalle" Style="{StaticResource TextoSecundario}" Margin="0,3,0,0"/>
+              </StackPanel>
+              <StackPanel Grid.Column="1" Orientation="Horizontal">
+                <Button x:Name="BtnVerCuales" Style="{StaticResource Ghost}" Content="Ver cuáles faltan" Margin="0,0,8,0" Click="BtnVerCuales_Click" Visibility="Collapsed"/>
+                <Button Style="{StaticResource Subtle}" ui:Ui.Glifo="&#xE711;" Padding="8,4" MinHeight="30" Click="BtnCerrarMes_Click" ToolTip="Cerrar"/>
+              </StackPanel>
+            </Grid>
+            <DataGrid x:Name="GridConciliacion" IsReadOnly="True" Margin="0,14,0,0" HeadersVisibility="Column" VerticalScrollBarVisibility="Disabled" HorizontalScrollBarVisibility="Disabled">
+              <DataGrid.Columns>
+                <DataGridTextColumn Header="Tipo" Binding="{Binding Tipo}" Width="110" ElementStyle="{StaticResource CeldaTexto}"/>
+                <DataGridTextColumn Header="El SAT reporta" Binding="{Binding SatTotal}" Width="130" ElementStyle="{StaticResource CeldaNumero}"/>
+                <DataGridTextColumn Header="Vigentes" Binding="{Binding SatVigentes}" Width="110" ElementStyle="{StaticResource CeldaNumero}"/>
+                <DataGridTextColumn Header="Cancelados" Binding="{Binding SatCancelados}" Width="120" ElementStyle="{StaticResource CeldaNumero}"/>
+                <DataGridTextColumn Header="XML descargados" Binding="{Binding Descargados}" Width="150" ElementStyle="{StaticResource CeldaNumero}"/>
+                <DataGridTextColumn Header="Faltan" Binding="{Binding Faltan}" Width="100" ElementStyle="{StaticResource CeldaNumero}"/>
+                <DataGridTextColumn Header="Estado" Binding="{Binding Estado}" Width="*" ElementStyle="{StaticResource CeldaAtenuada}"/>
+              </DataGrid.Columns>
+            </DataGrid>
+            <DataGrid x:Name="GridFaltantes" IsReadOnly="True" Margin="0,14,0,0" MaxHeight="320" Visibility="Collapsed">
+              <DataGrid.Columns>
+                <DataGridTextColumn Header="Fecha" Binding="{Binding FechaTexto}" Width="100" ElementStyle="{StaticResource CeldaTexto}"/>
+                <DataGridTextColumn Header="Tipo" Binding="{Binding Tipo}" Width="90" ElementStyle="{StaticResource CeldaAtenuada}"/>
+                <DataGridTextColumn Header="Emisor" Binding="{Binding Emisor}" Width="*" ElementStyle="{StaticResource CeldaTexto}"/>
+                <DataGridTextColumn Header="RFC emisor" Binding="{Binding RfcEmisor}" Width="140" ElementStyle="{StaticResource CeldaAtenuadaMono}"/>
+                <DataGridTextColumn Header="Total" Binding="{Binding Total}" Width="130" ElementStyle="{StaticResource CeldaNumero}"/>
+                <DataGridTextColumn Header="UUID" Binding="{Binding UUID}" Width="300" ElementStyle="{StaticResource CeldaAtenuadaMono}"/>
+              </DataGrid.Columns>
+            </DataGrid>
+          </StackPanel>
+        </Border>
+
+        <!-- Lo que se está haciendo para conseguir los faltantes -->
+        <Border x:Name="FranjaFaltantes" Grid.Row="3" Style="{StaticResource BandaNeutra}" Margin="0,18,0,0">
+          <TextBlock x:Name="LblFaltantes" TextWrapping="Wrap" FontWeight="Normal"/>
+        </Border>
+
+        <!-- Soltar archivos (pequeña) -->
+        <Border Grid.Row="4" Margin="0,18,0,0" Padding="18,12" CornerRadius="{StaticResource RadioControl}" BorderBrush="{StaticResource PincelBordeFuerte}" BorderThickness="1" Background="{StaticResource PincelSuperficie2}">
+          <Grid>
+            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <TextBlock Text="Arrastra aquí XML o ZIP que ya tengas, o elígelos desde tu equipo." VerticalAlignment="Center" Foreground="{StaticResource PincelTexto2}"/>
+            <Button Grid.Column="1" Style="{StaticResource Ghost}" ui:Ui.Glifo="&#xE8E5;" Content="Cargar XML o ZIP" Click="BtnCargarXml_Click"/>
+          </Grid>
+        </Border>
+
+        <!-- Solicitudes: resumen en una línea y el historial plegado -->
+        <StackPanel Grid.Row="5" Margin="0,18,0,0">
+          <StackPanel Orientation="Horizontal">
+            <TextBlock x:Name="LblSolicitudes" VerticalAlignment="Center" Foreground="{StaticResource PincelTexto2}"/>
+            <Button x:Name="BtnHistorial" Style="{StaticResource Subtle}" Content="ver historial" Padding="8,2" MinHeight="26" Margin="4,0,0,0" Click="BtnHistorial_Click"/>
+          </StackPanel>
+          <Border x:Name="PanelHistorial" Style="{StaticResource Tarjeta}" Padding="0" Margin="0,10,0,0" Visibility="Collapsed">
+            <Grid>
+              <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+              <Grid Margin="22,10,16,0">
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Bottom">
+                  <RadioButton x:Name="TabSolicitudesPendientes" Content="En proceso" GroupName="TabsSolicitudes" Style="{StaticResource Pestana}" IsChecked="True" Checked="FiltroSolicitud_Changed"/>
+                  <RadioButton x:Name="TabSolicitudesTerminadas" Content="Terminadas" GroupName="TabsSolicitudes" Style="{StaticResource Pestana}" Checked="FiltroSolicitud_Changed"/>
+                  <RadioButton x:Name="TabSolicitudesRechazadas" Content="Rechazadas o con error" GroupName="TabsSolicitudes" Style="{StaticResource Pestana}" Checked="FiltroSolicitud_Changed"/>
+                </StackPanel>
+                <Button Style="{StaticResource Subtle}" Content="Limpiar historial" HorizontalAlignment="Right" Margin="0,0,0,6" Click="BtnLimpiarSolicitudes_Click" ToolTip="Oculta de esta vista lo antiguo. No borra ningún XML."/>
+              </Grid>
+              <Border Grid.Row="0" Height="1" Background="{StaticResource PincelBorde}" VerticalAlignment="Bottom"/>
+              <Grid Grid.Row="1">
+                <DataGrid x:Name="GridSolicitudes" IsReadOnly="True" SelectionMode="Single" MaxHeight="360">
+                  <DataGrid.Columns>
+                    <DataGridTemplateColumn Header="Solicitud" Width="150">
+                      <DataGridTemplateColumn.CellTemplate>
+                        <DataTemplate><TextBlock Text="{Binding IdSolicitudCorto}" ToolTip="{Binding IdSolicitud}" Style="{StaticResource CeldaAtenuadaMono}"/></DataTemplate>
+                      </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
+                    <DataGridTextColumn Header="Tipo" Binding="{Binding Tipo}" Width="90" ElementStyle="{StaticResource CeldaTexto}"/>
+                    <DataGridTextColumn Header="Contenido" Binding="{Binding TipoSolicitud}" Width="100" ElementStyle="{StaticResource CeldaTexto}"/>
+                    <DataGridTextColumn Header="Periodo" Binding="{Binding Rango}" Width="200" ElementStyle="{StaticResource CeldaTexto}"/>
+                    <DataGridTemplateColumn Header="Estatus" Width="150">
+                      <DataGridTemplateColumn.CellTemplate>
+                        <DataTemplate>
+                          <Border VerticalAlignment="Center">
+                            <Border.Style>
+                              <Style TargetType="Border" BasedOn="{StaticResource PastillaNeutra}">
+                                <Style.Triggers>
+                                  <DataTrigger Binding="{Binding EstatusCategoria}" Value="Terminada"><Setter Property="Background" Value="{StaticResource PincelOkFondo}"/><Setter Property="BorderBrush" Value="{StaticResource PincelOkBorde}"/><Setter Property="TextElement.Foreground" Value="{StaticResource PincelOk}"/></DataTrigger>
+                                  <DataTrigger Binding="{Binding EstatusCategoria}" Value="Pendiente"><Setter Property="Background" Value="{StaticResource PincelInfoFondo}"/><Setter Property="BorderBrush" Value="{StaticResource PincelInfoBorde}"/><Setter Property="TextElement.Foreground" Value="{StaticResource PincelInfo}"/></DataTrigger>
+                                  <DataTrigger Binding="{Binding EstatusCategoria}" Value="Rechazada"><Setter Property="Background" Value="{StaticResource PincelCriticoFondo}"/><Setter Property="BorderBrush" Value="{StaticResource PincelCriticoBorde}"/><Setter Property="TextElement.Foreground" Value="{StaticResource PincelCritico}"/></DataTrigger>
+                                </Style.Triggers>
+                              </Style>
+                            </Border.Style>
+                            <TextBlock Text="{Binding Estatus}"/>
+                          </Border>
+                        </DataTemplate>
+                      </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
+                    <DataGridTextColumn Header="Esperando" Binding="{Binding TiempoTranscurrido}" Width="100" ElementStyle="{StaticResource CeldaAtenuada}"/>
+                    <DataGridTextColumn Header="CFDI" Binding="{Binding NumeroCFDIs}" Width="70" ElementStyle="{StaticResource CeldaNumero}"/>
+                    <DataGridTextColumn Header="Pedida" Binding="{Binding Fecha}" Width="140" ElementStyle="{StaticResource CeldaAtenuada}"/>
+                    <DataGridTextColumn Header="Detalle" Binding="{Binding ErrorDescarga}" Width="*" MinWidth="200" ElementStyle="{StaticResource CeldaError}"/>
+                  </DataGrid.Columns>
+                </DataGrid>
+                <TextBlock x:Name="VacioSolicitudes" Style="{StaticResource TextoSecundario}" Margin="22,18" Visibility="Collapsed"/>
+              </Grid>
+            </Grid>
+          </Border>
+        </StackPanel>
       </Grid>
-    </Border>
+    </ScrollViewer>
 
     <!-- Aviso al arrastrar archivos -->
-    <Border x:Name="ZonaSoltar" Grid.RowSpan="3" Margin="-8" Visibility="Collapsed" Background="#E6F3F5F9" BorderBrush="{StaticResource PincelAcento}" BorderThickness="2" CornerRadius="14" IsHitTestVisible="False">
+    <Border x:Name="ZonaSoltar" Margin="8" Visibility="Collapsed" Background="{StaticResource PincelAcentoSuave}" Opacity="0.94" BorderBrush="{StaticResource PincelAcento}" BorderThickness="2" CornerRadius="14" IsHitTestVisible="False">
       <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
         <TextBlock Text="&#xE8E5;" FontFamily="{StaticResource FuenteIconos}" FontSize="42" Foreground="{StaticResource PincelAcento}" HorizontalAlignment="Center"/>
         <TextBlock Text="Suelta aquí tus XML o ZIP" Style="{StaticResource TextoTitulo}" HorizontalAlignment="Center" Margin="0,12,0,0"/>

@@ -18,6 +18,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Windows;
+using BrosLMV.DescargasUI.Controles;
 using System.Windows.Controls;
 using System.Windows.Media;
 using BrosLMV.Descargas.Datos;
@@ -120,7 +121,7 @@ SELECT LineNumber, ProductKey, Description, Quantity, Unit, UnitPrice, TaxPerc, 
             }
             catch (Exception ex)
             {
-                var t = new TextBlock { Text = "No se pudo mostrar el documento:\n\n" + ex.Message, TextWrapping = TextWrapping.Wrap, Foreground = Brushes.Firebrick };
+                var t = new TextBlock { Text = "No se pudo mostrar el documento:\n\n" + ex.Message, TextWrapping = TextWrapping.Wrap, Foreground = Ui.Pincel("PincelCritico") };
                 Grid.SetRow(t, 1); raiz.Children.Add(t);
             }
         }

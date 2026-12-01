@@ -23,6 +23,9 @@ namespace BrosLMV.DescargasUI.Controles
     //   Ui.Marca  -> texto de ayuda gris dentro de un campo de texto vacío.
     public static class Ui
     {
+        // Pincel del tema (Estilos\Tokens.xaml) para las ventanas que se arman en código: nunca colores escritos a mano.
+        public static System.Windows.Media.Brush Pincel(string clave) => (System.Windows.Media.Brush)Application.Current.FindResource(clave);
+
         public static readonly DependencyProperty GlifoProperty =
             DependencyProperty.RegisterAttached("Glifo", typeof(string), typeof(Ui), new FrameworkPropertyMetadata(null));
         public static string GetGlifo(DependencyObject d) => (string)d.GetValue(GlifoProperty);

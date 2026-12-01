@@ -1,4 +1,4 @@
-﻿// BrosLMV - Botones personalizados para CONTPAQi Comercial PRO
+// BrosLMV - Botones personalizados para CONTPAQi Comercial PRO
 // Copyright (C) 2026 Cristofer Candelas Garcia
 //
 // This program is free software: you can redistribute it and/or modify
@@ -29,15 +29,25 @@ using BrosLMV.Descargas.Datos;
 
 namespace BrosLMV.DescargasUI.Paginas
 {
-    // Vista de consulta completa: separada del tablero para que el trabajo diario conserve foco
-    // y el historial pueda verse, filtrarse y exportarse sin quedar reducido a unas pocas filas.
+    // Vista de consulta completa: buscador, recibidos/emitidos, mes y, plegados, los demás filtros. Las acciones (copiar XML, Excel, crear
+    // documento) solo aparecen con comprobantes marcados.
     public partial class PaginaCfdi : UserControl
     {
         private readonly SqlConnection _conn;
         private readonly EmpresaRow _empresa;
         private List<CfdiFila> _cfdis = new List<CfdiFila>();
+        private List<CfdiRow> _filas = new List<CfdiRow>();
+        private bool _cargando = true;
+        private bool _masivo;   // marcar todos: evita recalcular el resumen una vez por fila
+        private static readonly CultureInfo Es = new CultureInfo("es-MX");
 
         private Window Ventana => Window.GetWindow(this);
+
+        private sealed class MesItem
+        {
+            public string Texto; public DateTime? Desde; public DateTime? Hasta;
+            public override string ToString() => Texto;
+        }
 
         public PaginaCfdi(Sesion sesion)
         {
@@ -46,61 +56,51 @@ namespace BrosLMV.DescargasUI.Paginas
             _empresa = sesion.Empresa;
             ChkOcultarNominas.IsChecked = _empresa.OcultarNominas;
             BtnCrearDocumentos.Visibility = sesion.Perfil.ComercialPro ? Visibility.Visible : Visibility.Collapsed;   // solo con Comercial Pro
+
+            CmbMes.Items.Add(new MesItem { Texto = "Todo el historial" });
+            var hoy = DateTime.Today;
+            for (int i = 0; i < 36; i++)
+            {
+                var m = new DateTime(hoy.Year, hoy.Month, 1).AddMonths(-i);
+                string nombre = Es.DateTimeFormat.GetMonthName(m.Month) + " " + m.Year;
+                CmbMes.Items.Add(new MesItem { Texto = char.ToUpper(nombre[0]) + nombre.Substring(1), Desde = m, Hasta = m.AddMonths(1).AddTicks(-1) });
+            }
+            CmbMes.SelectedIndex = 1;   // el mes en curso
+            _cargando = false;
             Loaded += (s, e) => Cargar();
         }
 
         private static string TagSeleccionado(ComboBox combo) => (combo.SelectedItem as ComboBoxItem)?.Tag as string;
 
-        private void CmbRangoFecha_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        private void BtnFiltros_Changed(object sender, RoutedEventArgs e) =>
+            PanelFiltros.Visibility = BtnFiltros.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+
+        private void CmbMes_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
-            if (!IsLoaded || CmbRangoFecha == null || DpDesde == null || DpHasta == null) return;
-            string tag = (CmbRangoFecha.SelectedItem as ComboBoxItem)?.Tag as string ?? "";
-            DateTime hoy = DateTime.Today;
-            switch (tag)
-            {
-                case "este_mes":
-                    DpDesde.SelectedDate = new DateTime(hoy.Year, hoy.Month, 1);
-                    DpHasta.SelectedDate = hoy;
-                    break;
-                case "mes_anterior":
-                    var mesAnt = hoy.AddMonths(-1);
-                    DpDesde.SelectedDate = new DateTime(mesAnt.Year, mesAnt.Month, 1);
-                    DpHasta.SelectedDate = new DateTime(mesAnt.Year, mesAnt.Month, DateTime.DaysInMonth(mesAnt.Year, mesAnt.Month));
-                    break;
-                case "anio_actual":
-                    DpDesde.SelectedDate = new DateTime(hoy.Year, 1, 1);
-                    DpHasta.SelectedDate = hoy;
-                    break;
-                case "ultimos_30":
-                    DpDesde.SelectedDate = hoy.AddDays(-30);
-                    DpHasta.SelectedDate = hoy;
-                    break;
-                case "todos":
-                    DpDesde.SelectedDate = null;
-                    DpHasta.SelectedDate = null;
-                    break;
-                case "personalizado":
-                    break;
-            }
+            if (_cargando || !IsLoaded) return;
+            // Elegir un mes reemplaza el rango libre de fechas.
+            _cargando = true; DpDesde.SelectedDate = null; DpHasta.SelectedDate = null; _cargando = false;
             Cargar();
         }
 
         private void Fecha_SelectedDateChanged(object sender, SelectionChangedEventArgs e)
         {
-            if (IsLoaded) Cargar();
+            if (_cargando || !IsLoaded) return;
+            // Un rango libre de fechas manda sobre el mes.
+            if (DpDesde.SelectedDate != null || DpHasta.SelectedDate != null) { _cargando = true; CmbMes.SelectedIndex = 0; _cargando = false; }
+            Cargar();
         }
 
         private void Cargar()
         {
-            if (_conn.State != System.Data.ConnectionState.Open) return;
+            if (_cargando || _conn.State != System.Data.ConnectionState.Open) return;
             string busqueda = string.IsNullOrWhiteSpace(TxtBuscar.Text) ? null : TxtBuscar.Text.Trim();
             string estatus = TagSeleccionado(CmbEstatus);
             string tipo = TagSeleccionado(CmbTipo);
             bool emitidos = TabEmitidos.IsChecked == true;
-            DateTime? fechaDesde = DpDesde?.SelectedDate;
-            DateTime? fechaHasta = DpHasta?.SelectedDate.HasValue == true
-                ? DpHasta.SelectedDate.Value.Date.AddDays(1).AddTicks(-1)
-                : (DateTime?)null;
+            var mes = CmbMes.SelectedItem as MesItem;
+            DateTime? fechaDesde = DpDesde.SelectedDate ?? mes?.Desde;
+            DateTime? fechaHasta = DpHasta.SelectedDate.HasValue ? DpHasta.SelectedDate.Value.Date.AddDays(1).AddTicks(-1) : mes?.Hasta;
             bool ocultarNominas = ChkOcultarNominas.IsChecked == true;
 
             _cfdis = BrosSatDb.ObtenerCfdiRecientes(_conn, _empresa.RFC, 50000,
@@ -109,22 +109,34 @@ namespace BrosLMV.DescargasUI.Paginas
                 ChkArchivados.IsChecked == true, emitidos ? "Emitidos" : "Recibidos",
                 fechaDesde, fechaHasta, ocultarNominas);
 
-            GridCfdi.ItemsSource = _cfdis.Select(c => ARow(c, emitidos)).ToList();
-            LblConteo.Text = _cfdis.Count.ToString("N0") + (_cfdis.Count == 50000 ? "+" : "") + " CFDI encontrados";
-
-            // Cálculo y despliegue del resumen financiero en vivo en la barra inferior
-            decimal sumSubtotal = _cfdis.Sum(c => c.Subtotal ?? 0m);
-            decimal sumIva = _cfdis.Sum(c => c.IVA ?? 0m);
-            decimal sumRet = _cfdis.Sum(c => c.Retenciones ?? 0m);
-            decimal sumTotal = _cfdis.Sum(c => c.Total ?? 0m);
-            var culture = new CultureInfo("es-MX");
-
-            LblTotCfdi.Text = _cfdis.Count.ToString("N0", culture);
-            LblTotSubtotal.Text = sumSubtotal.ToString("C2", culture);
-            LblTotIva.Text = sumIva.ToString("C2", culture);
-            LblTotRet.Text = sumRet.ToString("C2", culture);
-            LblTotTotal.Text = sumTotal.ToString("C2", culture);
+            ColContraparte.Header = emitidos ? "Receptor" : "Emisor";
+            _cargando = true; ChkTodos.IsChecked = false; _cargando = false;
+            _filas = _cfdis.Select(c => ARow(c, emitidos)).ToList();
+            foreach (var f in _filas) f.PropertyChanged += (s, e) => { if (!_masivo) ActualizarResumen(); };
+            GridCfdi.ItemsSource = _filas;
             Vacio.Visibility = _cfdis.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            ActualizarResumen();
+        }
+
+        // «N seleccionados · N en el mes · total $X»; las acciones solo aparecen con algo marcado.
+        private void ActualizarResumen()
+        {
+            int marcados = _filas.Count(f => f.Seleccionado);
+            decimal total = _cfdis.Sum(c => c.Total ?? 0m);
+            bool unMes = (CmbMes.SelectedItem as MesItem)?.Desde != null && DpDesde.SelectedDate == null && DpHasta.SelectedDate == null;
+            LblResumen.Text = marcados.ToString("N0", Es) + (marcados == 1 ? " seleccionado" : " seleccionados") + " · " +
+                              _cfdis.Count.ToString("N0", Es) + (_cfdis.Count == 50000 ? "+" : "") + (unMes ? " en el mes" : " en la lista") + " · total " + total.ToString("C2", Es);
+            Acciones.Visibility = marcados > 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        private void ChkTodos_Changed(object sender, RoutedEventArgs e)
+        {
+            if (_cargando) return;
+            bool marcar = ChkTodos.IsChecked == true;
+            _masivo = true;
+            foreach (var f in _filas) f.Seleccionado = marcar;
+            _masivo = false;
+            ActualizarResumen();
         }
 
         private static CfdiRow ARow(CfdiFila c, bool emitidos) => new CfdiRow
@@ -136,19 +148,18 @@ namespace BrosLMV.DescargasUI.Paginas
             Serie = c.Serie,
             Folio = c.Folio,
             FechaEmision = c.FechaEmision.ToString("dd/MM/yyyy"),
-            Subtotal = c.Subtotal.HasValue ? c.Subtotal.Value.ToString("C2", new CultureInfo("es-MX")) : "-",
-            Descuento = c.Descuento.HasValue ? c.Descuento.Value.ToString("C2", new CultureInfo("es-MX")) : "-",
-            IVA = c.IVA.HasValue ? c.IVA.Value.ToString("C2", new CultureInfo("es-MX")) : "-",
-            Retenciones = c.Retenciones.HasValue ? c.Retenciones.Value.ToString("C2", new CultureInfo("es-MX")) : "-",
-            Total = c.Total.HasValue ? c.Total.Value.ToString("C2", new CultureInfo("es-MX")) : "-",
+            Subtotal = c.Subtotal.HasValue ? c.Subtotal.Value.ToString("C2", Es) : "-",
+            Descuento = c.Descuento.HasValue ? c.Descuento.Value.ToString("C2", Es) : "-",
+            IVA = c.IVA.HasValue ? c.IVA.Value.ToString("C2", Es) : "-",
+            Retenciones = c.Retenciones.HasValue ? c.Retenciones.Value.ToString("C2", Es) : "-",
+            Total = c.Total.HasValue ? c.Total.Value.ToString("C2", Es) : "-",
             Moneda = c.Moneda ?? "-", TipoCambio = c.TipoCambio?.ToString("N4", CultureInfo.InvariantCulture) ?? "-",
             FormaPago = c.FormaPago ?? "-", MetodoPago = c.MetodoPago ?? "-", EstatusSat = c.EstatusSat,
             RutaArchivoXml = c.RutaArchivoXml, Archivado = c.Archivado, FechaSincronizadoComercial = c.FechaSincronizadoComercial
         };
 
         private void Filtro_Changed(object sender, RoutedEventArgs e) { if (IsLoaded) Cargar(); }
-        private void BtnActualizar_Click(object sender, RoutedEventArgs e) => Cargar();
-        private void BtnDetalle_Click(object sender, RoutedEventArgs e) => AbrirDetalle();
+        private void MenuDetalle_Click(object sender, RoutedEventArgs e) => AbrirDetalle();
         private void GridCfdi_MouseDoubleClick(object sender, System.Windows.Input.MouseButtonEventArgs e) => AbrirDetalle();
         private void AbrirDetalle()
         {
@@ -156,25 +167,26 @@ namespace BrosLMV.DescargasUI.Paginas
                 new CfdiDetalleWindow(_conn, fila.CfdiID) { Owner = Ventana }.ShowDialog();
         }
 
-        private void BtnArchivar_Click(object sender, RoutedEventArgs e)
+        private void MenuArchivar_Click(object sender, RoutedEventArgs e)
         {
             if (!(GridCfdi.SelectedItem is CfdiRow fila))
             {
-                MessageBox.Show(Ventana, "Selecciona un CFDI para archivarlo o mostrarlo de nuevo.", "BrosLMV", MessageBoxButton.OK, MessageBoxImage.Information);
+                MessageBox.Show(Ventana, "Selecciona un comprobante para archivarlo o mostrarlo de nuevo.", "BrosLMV Descargas", MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
             }
             BrosSatDb.ArchivarCfdi(_conn, fila.CfdiID, !fila.Archivado);
             Cargar();
         }
 
+        private void MenuCopiarUuid_Click(object sender, RoutedEventArgs e)
+        {
+            if (GridCfdi.SelectedItem is CfdiRow fila) Clipboard.SetText(fila.UUID ?? "");
+        }
+
         private void BtnDescargarXml_Click(object sender, RoutedEventArgs e)
         {
-            var seleccionados = (GridCfdi.ItemsSource as IEnumerable<CfdiRow>)?.Where(x => x.Seleccionado).ToList();
-            if (seleccionados == null || seleccionados.Count == 0)
-            {
-                MessageBox.Show(Ventana, "Marca uno o más CFDI para copiar sus XML ya descargados.", "BrosLMV", MessageBoxButton.OK, MessageBoxImage.Information);
-                return;
-            }
+            var seleccionados = _filas.Where(x => x.Seleccionado).ToList();
+            if (seleccionados.Count == 0) return;
             new DescargarXmlWindow(seleccionados) { Owner = Ventana }.ShowDialog();
         }
 
@@ -185,18 +197,14 @@ namespace BrosLMV.DescargasUI.Paginas
         {
             if (TabRecibidos.IsChecked != true)
             {
-                MessageBox.Show(Ventana, "Por ahora solo los CFDI recibidos (compras y gastos) se convierten en documentos. Cambia a la pestaña «Recibidos».", "BrosLMV", MessageBoxButton.OK, MessageBoxImage.Information);
+                MessageBox.Show(Ventana, "Por ahora solo los comprobantes recibidos (compras y gastos) se convierten en documentos. Cambia a «Recibidos».", "BrosLMV Descargas", MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
             }
-            var marcados = (GridCfdi.ItemsSource as IEnumerable<CfdiRow>)?.Where(x => x.Seleccionado).ToList();
-            if (marcados == null || marcados.Count == 0)
-            {
-                MessageBox.Show(Ventana, "Marca uno o más CFDI recibidos para crear sus documentos.", "BrosLMV", MessageBoxButton.OK, MessageBoxImage.Information);
-                return;
-            }
+            var marcados = _filas.Where(x => x.Seleccionado).ToList();
+            if (marcados.Count == 0) return;
             if (string.IsNullOrWhiteSpace(_empresa.ComercialConexionSql))
             {
-                MessageBox.Show(Ventana, "Esta empresa no tiene conexión a Comercial. Configúrala en «Editar empresa → Carga en Comercial» para poder crear documentos desde aquí.", "BrosLMV", MessageBoxButton.OK, MessageBoxImage.Information);
+                MessageBox.Show(Ventana, "Esta empresa no tiene conexión a Comercial. Configúrala en Ajustes > Empresas (editar la empresa, paso «Conectar con CONTPAQi»).", "BrosLMV", MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
             }
             var listos = new List<long>(); var yaConDoc = 0; var sinCargar = new List<string>();
@@ -229,7 +237,7 @@ namespace BrosLMV.DescargasUI.Paginas
             string resumen = $"Marcados: {marcados.Count}\n• Listos para crear documento: {listos.Count}\n• Ya tienen documento: {yaConDoc}\n• Aún no cargados en Comercial: {sinCargar.Count}";
             if (listos.Count == 0)
             {
-                MessageBox.Show(Ventana, resumen + (sinCargar.Count > 0 ? "\n\nLos que faltan se cargan con la sincronización a Comercial (Configuración de la empresa)." : ""), "Crear documento", MessageBoxButton.OK, MessageBoxImage.Information);
+                MessageBox.Show(Ventana, resumen + (sinCargar.Count > 0 ? "\n\nLos que faltan se cargan desde «Cargar a CONTPAQi»." : ""), "Crear documento", MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
             }
             try
@@ -267,11 +275,9 @@ namespace BrosLMV.DescargasUI.Paginas
 
         private void BtnExportarExcel_Click(object sender, RoutedEventArgs e)
         {
-            if (_cfdis.Count == 0)
-            {
-                MessageBox.Show(Ventana, "No hay CFDI para exportar con los filtros actuales.", "BrosLMV", MessageBoxButton.OK, MessageBoxImage.Information);
-                return;
-            }
+            var ids = new HashSet<int>(_filas.Where(x => x.Seleccionado).Select(x => x.CfdiID));
+            var elegidos = _cfdis.Where(c => ids.Contains(c.CfdiID)).ToList();
+            if (elegidos.Count == 0) return;
             bool emitidos = TabEmitidos.IsChecked == true;
             var dialogo = new SaveFileDialog
             {
@@ -281,9 +287,9 @@ namespace BrosLMV.DescargasUI.Paginas
             if (dialogo.ShowDialog(Ventana) != true) return;
             try
             {
-                CrearExcel(dialogo.FileName);
+                CrearExcel(dialogo.FileName, elegidos);
                 var r = MessageBox.Show(Ventana,
-                    $"Se creó el reporte de Excel con {_cfdis.Count:N0} CFDI:\n\n{dialogo.FileName}\n\n¿Deseas abrir el archivo ahora?",
+                    $"Se creó el reporte de Excel con {elegidos.Count:N0} comprobantes:\n\n{dialogo.FileName}\n\n¿Deseas abrir el archivo ahora?",
                     "Exportación terminada",
                     MessageBoxButton.YesNo,
                     MessageBoxImage.Information);
@@ -299,11 +305,11 @@ namespace BrosLMV.DescargasUI.Paginas
             }
             catch (Exception ex)
             {
-                MessageBox.Show(Ventana, "No se pudo crear el archivo de Excel:\n\n" + ex.Message, "BrosLMV", MessageBoxButton.OK, MessageBoxImage.Error);
+                MessageBox.Show(Ventana, "No se pudo crear el archivo de Excel:\n\n" + ex.Message, "BrosLMV Descargas", MessageBoxButton.OK, MessageBoxImage.Error);
             }
         }
 
-        private void CrearExcel(string ruta)
+        private void CrearExcel(string ruta, List<CfdiFila> lista)
         {
             bool emitidos = TabEmitidos.IsChecked == true;
             using var libro = new XLWorkbook();
@@ -311,9 +317,9 @@ namespace BrosLMV.DescargasUI.Paginas
             hoja.ShowGridLines = true;
 
             // Encabezado corporativo
-            hoja.Cell("A1").Value = "BrosLMV Descargas · Listado de CFDI " + (emitidos ? "Emitidos" : "Recibidos");
+            hoja.Cell("A1").Value = "BrosLMV Descargas · Comprobantes " + (emitidos ? "Emitidos" : "Recibidos");
             hoja.Cell("A2").Value = _empresa.Nombre + "  ·  RFC: " + _empresa.RFC;
-            hoja.Cell("A3").Value = "Generado: " + DateTime.Now.ToString("dd/MM/yyyy HH:mm") + "  ·  " + _cfdis.Count.ToString("N0") + " registros filtrados";
+            hoja.Cell("A3").Value = "Generado: " + DateTime.Now.ToString("dd/MM/yyyy HH:mm") + "  ·  " + lista.Count.ToString("N0") + " registros filtrados";
 
             hoja.Range("A1:P1").Merge(); hoja.Range("A2:P2").Merge(); hoja.Range("A3:P3").Merge();
             hoja.Range("A1:P1").Style.Fill.BackgroundColor = XLColor.FromHtml("#15324F");
@@ -338,9 +344,9 @@ namespace BrosLMV.DescargasUI.Paginas
             for (int i = 0; i < encabezados.Length; i++) hoja.Cell(5, i + 1).Value = encabezados[i];
             hoja.Row(5).Height = 24;
 
-            for (int i = 0; i < _cfdis.Count; i++)
+            for (int i = 0; i < lista.Count; i++)
             {
-                var c = _cfdis[i]; int f = i + 6;
+                var c = lista[i]; int f = i + 6;
                 hoja.Cell(f, 1).Value = c.UUID.ToString();
                 hoja.Cell(f, 2).Value = c.Serie ?? "";
                 hoja.Cell(f, 3).Value = c.Folio ?? "";
@@ -359,7 +365,7 @@ namespace BrosLMV.DescargasUI.Paginas
                 hoja.Cell(f, 16).Value = c.EstatusSat ?? "";
             }
 
-            var tabla = hoja.Range(5, 1, _cfdis.Count + 5, encabezados.Length).CreateTable("CfdiListado");
+            var tabla = hoja.Range(5, 1, lista.Count + 5, encabezados.Length).CreateTable("CfdiListado");
             tabla.Theme = XLTableTheme.TableStyleMedium2;
             tabla.ShowTotalsRow = true;
             tabla.Field("Subtotal").TotalsRowFunction = XLTotalsRowFunction.Sum;

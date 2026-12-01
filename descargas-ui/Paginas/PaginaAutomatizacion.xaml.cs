@@ -45,7 +45,7 @@ namespace BrosLMV.DescargasUI.Paginas
 
             var config = ConfigServicio.Cargar();
             int minutos = config != null ? Math.Max(15, config.IntervaloSolicitarMinutos) : 120;
-            LblEstado.Text = config == null ? "Todavía sin configuración propia (se crea al guardar)." : "Hoy pide periodos nuevos cada " + TextoMinutos(minutos) + ".";
+            LblEstado.Text = config == null ? (System.IO.File.Exists(ConfigServicio.RutaArchivo) ? "La configuración del servicio solo se puede leer como administrador." : "Todavía sin configuración propia (se crea al guardar).") : "Hoy pide periodos nuevos cada " + TextoMinutos(minutos) + ".";
             var item = CmbIntervalo.Items.Cast<ComboBoxItem>().FirstOrDefault(i => (string)i.Tag == minutos.ToString());
             CmbIntervalo.SelectedItem = item ?? CmbIntervalo.Items.Cast<ComboBoxItem>().First(i => (string)i.Tag == "120");
         }
@@ -82,7 +82,15 @@ namespace BrosLMV.DescargasUI.Paginas
             BtnGuardar.IsEnabled = false;
             try
             {
-                var config = ConfigServicio.Cargar() ?? new ConfigServicio();
+                var config = ConfigServicio.Cargar();
+                if (config == null && System.IO.File.Exists(ConfigServicio.RutaArchivo))
+                {
+                    // El archivo existe pero no se pudo leer (la configuracion del servicio solo la leen SYSTEM y Administradores):
+                    // NO se crea uno vacio encima, porque borraria la conexion que usa el servicio.
+                    MessageBox.Show(ventana, "No se pudo leer la configuración actual del servicio (¿abriste la aplicación como administrador?):\n\n" + (ConfigServicio.UltimoError ?? "acceso denegado"), "BrosLMV", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    return;
+                }
+                config = config ?? new ConfigServicio();
                 config.IntervaloSolicitarMinutos = minutos;
                 try { config.Guardar(); }
                 catch (Exception ex)

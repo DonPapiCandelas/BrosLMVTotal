@@ -1,4 +1,4 @@
-﻿// BrosLMV - Botones personalizados para CONTPAQi Comercial PRO
+// BrosLMV - Botones personalizados para CONTPAQi Comercial PRO
 // Copyright (C) 2026 Cristofer Candelas Garcia
 //
 // This program is free software: you can redistribute it and/or modify
@@ -35,8 +35,8 @@ namespace BrosLMV.DescargasUI
 {
     internal static class VersionApp
     {
-        // Misma version que el instalador (descargas-instalador\*.csproj); se cambia junto con ella.
-        public const string Actual = "3.4.0";
+        // Sale de la unica fuente (descargas\VersionDescargas.props) via el ensamblado; no se escribe a mano.
+        public static string Actual => BrosLMV.Descargas.Cola.InfoProducto.Version;
     }
 
     public partial class MainWindow : Window
@@ -45,7 +45,7 @@ namespace BrosLMV.DescargasUI
         private SqlConnection _conn;
         private Sesion _sesion;
         private readonly Dictionary<string, UserControl> _paginas = new Dictionary<string, UserControl>();
-        private string _claveActual = "panel";
+        private string _claveActual = "inicio";
         private Forms.NotifyIcon _iconoBandeja;
         private bool _saliendoDeVerdad;
 
@@ -54,7 +54,7 @@ namespace BrosLMV.DescargasUI
             InitializeComponent();
             Loaded += MainWindow_Loaded;
             ConfigurarBandeja();
-            LblVersion.Text = "BrosLMV Descargas · v" + VersionApp.Actual;
+            LblVersion.Text = "Versión " + VersionApp.Actual;
         }
 
         // ---- Bandeja del sistema (pedido 2026-08-19: al cerrar, seguir en segundo plano) ----
@@ -82,7 +82,7 @@ namespace BrosLMV.DescargasUI
             RestaurarDesdeBandeja();
             Topmost = true; Topmost = false;
             if (string.IsNullOrWhiteSpace(rfc) || _sesion == null) return;
-            if (_sesion.Seleccionar(rfc)) Navegar("panel");
+            if (_sesion.Seleccionar(rfc)) Navegar("inicio");
         }
 
         private void RestaurarDesdeBandeja()
@@ -136,13 +136,10 @@ namespace BrosLMV.DescargasUI
             }
             catch (Exception ex)
             {
-                MessageBox.Show(this, "No se pudo conectar a la base de datos:\n\n" + ex.Message, "Error", MessageBoxButton.OK, MessageBoxImage.Error);
+                MessageBox.Show(this, "No se pudo conectar con la base de datos:\n\n" + ex.Message, "BrosLMV Descargas", MessageBoxButton.OK, MessageBoxImage.Error);
                 Close();
                 return;
             }
-
-            LblConexion.Text = _conn.DataSource + " · " + _conn.Database;
-            PuntoConexion.Fill = (Brush)FindResource("PincelOk");
 
             _sesion = new Sesion(_conn, this);
             _sesion.EmpresasRecargadas += () => { foreach (var k in _paginas.Keys.Where(k => k != _claveActual).ToList()) _paginas.Remove(k); PintarSelectorEmpresa(); AplicarPerfilEnMenu(); };
@@ -151,7 +148,7 @@ namespace BrosLMV.DescargasUI
             _sesion.RecargarEmpresas(string.IsNullOrEmpty(App.RfcInicial) ? null : App.RfcInicial);
             PintarSelectorEmpresa();
             AplicarPerfilEnMenu();
-            Navegar(_sesion.Empresas.Count == 0 ? "empresas" : "panel");
+            Navegar(_sesion.Empresas.Count == 0 ? "ajustes:empresas" : "inicio");
             ProgramarResumen();
             AbrirCfdiInicial();
         }
@@ -172,17 +169,13 @@ namespace BrosLMV.DescargasUI
             catch { }
         }
 
-        // Lo que solo tiene sentido con Comercial Pro (vinculos con documentos, cancelaciones con documento) se oculta si la empresa no lo usa.
+        // «Cargar a CONTPAQi» solo tiene sentido si la empresa usa algún sistema de CONTPAQi (Comercial, Contabilidad o Premium).
         private void AplicarPerfilEnMenu()
         {
-            bool comercial = _sesion?.Perfil?.ComercialPro == true;
-            var vis = comercial ? Visibility.Visible : Visibility.Collapsed;
-            NavVinculos.Visibility = vis; NavCancelaciones.Visibility = vis;
-            if (!comercial && (_claveActual == "vinculos" || _claveActual == "cancelaciones")) { _claveActual = "panel"; NavPanel.IsChecked = true; }
-            // Contabilizador: solo si la empresa usa Contabilidad.
-            var conta = _sesion?.Perfil?.Contabilidad == true ? Visibility.Visible : Visibility.Collapsed;
-            NavSeccionConta.Visibility = conta; NavTerceros.Visibility = conta;
-            if (conta != Visibility.Visible && _claveActual == "terceros") { _claveActual = "panel"; NavPanel.IsChecked = true; }
+            bool usaSistemas = _sesion?.Perfil != null && !_sesion.Perfil.SoloDescargar;
+            NavCargar.Visibility = usaSistemas ? Visibility.Visible : Visibility.Collapsed;
+            if (!usaSistemas && _claveActual == "cargar") { _claveActual = "inicio"; NavInicio.IsChecked = true; }
+            PintarPie();
         }
 
         // El resumen (salud, indicadores, cobertura) se calcula despues de pintar la ventana para que abra de inmediato.
@@ -196,16 +189,19 @@ namespace BrosLMV.DescargasUI
             }), System.Windows.Threading.DispatcherPriority.Background);
         }
 
-        // Insignias del menu: casos por revisar en Indicadores y alerta en Salud.
+        // Insignias del menú: XML que faltan por bajar, CFDI por cargar a CONTPAQi y alerta grave de Salud en Ajustes.
         private void ActualizarInsignias()
         {
             var r = _sesion?.Resumen;
-            int revisar = r == null ? 0 : r.CasosCriticos + r.CasosAviso;
-            Ui.SetInsignia(NavIndicadores, revisar > 0 ? (revisar > 999 ? "999+" : revisar.ToString()) : null);
-            Ui.SetNivelInsignia(NavIndicadores, r != null && r.CasosCriticos > 0 ? "critico" : "aviso");
+            int faltan = r?.Completitud?.Faltan ?? 0;
+            Ui.SetInsignia(NavDescargas, faltan > 0 ? (faltan > 999 ? "999+" : faltan.ToString()) : null);
+            Ui.SetNivelInsignia(NavDescargas, faltan > 20 ? "critico" : "aviso");
+            int porCargar = r?.PorCargar ?? 0;
+            Ui.SetInsignia(NavCargar, porCargar > 0 ? (porCargar > 999 ? "999+" : porCargar.ToString()) : null);
+            Ui.SetNivelInsignia(NavCargar, "aviso");
             var peor = r == null ? NivelSalud.Ok : r.PeorSalud;
-            Ui.SetInsignia(NavSalud, peor == NivelSalud.Ok ? null : "!");
-            Ui.SetNivelInsignia(NavSalud, peor == NivelSalud.Critico ? "critico" : "aviso");
+            Ui.SetInsignia(NavAjustes, peor == NivelSalud.Critico ? "!" : null);
+            Ui.SetNivelInsignia(NavAjustes, "critico");
         }
 
         // ---- Selector de empresa ----
@@ -216,20 +212,12 @@ namespace BrosLMV.DescargasUI
             return BtnEmpresa.Template.FindName(nombre, BtnEmpresa) as T;
         }
 
-        private static string Iniciales(string nombre)
-        {
-            var partes = (nombre ?? "").Split(new[] { ' ', '.', ',' }, StringSplitOptions.RemoveEmptyEntries).Where(p => p.Length > 2 || p.All(char.IsLetter)).Take(2).ToList();
-            if (partes.Count == 0) return "—";
-            return string.Concat(partes.Select(p => char.ToUpperInvariant(p[0]))) ;
-        }
-
         private void PintarSelectorEmpresa()
         {
             var emp = _sesion?.Empresa;
-            var txtIni = Parte<TextBlock>("TxtIniciales"); var txtNom = Parte<TextBlock>("TxtEmpresaNombre"); var txtRfc = Parte<TextBlock>("TxtEmpresaRfc");
-            if (txtIni != null) txtIni.Text = emp == null ? "—" : Iniciales(emp.Nombre);
+            var txtNom = Parte<TextBlock>("TxtEmpresaNombre"); var txtRfc = Parte<TextBlock>("TxtEmpresaRfc");
             if (txtNom != null) txtNom.Text = emp == null ? "Sin empresas" : emp.Nombre;
-            if (txtRfc != null) txtRfc.Text = emp == null ? "Agrega una en «Empresas»" : emp.RFC;
+            if (txtRfc != null) txtRfc.Text = emp == null ? "Agrega una en Ajustes" : emp.RFC;
 
             ListaEmpresas.Children.Clear();
             foreach (var x in _sesion?.Empresas ?? new List<EmpresaRow>())
@@ -256,7 +244,17 @@ namespace BrosLMV.DescargasUI
         private void BtnAdministrarEmpresas_Click(object sender, RoutedEventArgs e)
         {
             BtnEmpresa.IsChecked = false;
-            NavEmpresas.IsChecked = true;
+            Navegar("ajustes:empresas");
+        }
+
+        // Pie del menú: vigencia de la e.firma de la empresa activa.
+        private void PintarPie()
+        {
+            var emp = _sesion?.Empresa;
+            var info = emp == null ? null : FielInfo.LeerCer(emp.RutaCer);
+            LblFirma.Text = info == null ? "" : (info.Vence < DateTime.Now ? "e.firma venció " : "e.firma vence ") + info.Vence.ToString("dd/MM/yyyy");
+            double dias = info == null ? 999 : (info.Vence - DateTime.Now).TotalDays;
+            LblFirma.Foreground = (Brush)FindResource(dias <= 7 ? "PincelCritico" : dias <= 30 ? "PincelAviso" : "PincelTexto2");
         }
 
         // ---- Navegación ----
@@ -278,14 +276,20 @@ namespace BrosLMV.DescargasUI
             }
         }
 
+        // clave = «pagina» o «pagina:destino» (por ejemplo «ajustes:salud»). El destino se lo entrega a la página que lo acepte (INavegable).
         public void Navegar(string clave)
         {
             if (_sesion == null) return;
+            string parametro = null;
+            int i = clave.IndexOf(':');
+            if (i > 0) { parametro = clave.Substring(i + 1); clave = clave.Substring(0, i); }
             _claveActual = clave;
             var item = ItemNav(clave);
-            if (item != null && item.IsChecked != true) { item.IsChecked = true; return; }   // dispara Nav_Checked -> vuelve a entrar aqui ya marcado
+            if (item != null && item.IsChecked != true) { _destinoPendiente = parametro; item.IsChecked = true; return; }   // dispara Nav_Checked -> vuelve a entrar aquí ya marcado
+            if (parametro == null) parametro = _destinoPendiente;
+            _destinoPendiente = null;
 
-            bool requiereEmpresa = clave != "empresas" && clave != "automatizacion" && clave != "salud";
+            bool requiereEmpresa = clave != "ajustes";
             if (requiereEmpresa && _sesion.Empresa == null) { Contenido.Content = PaginaSinEmpresa(); return; }
 
             if (!_paginas.TryGetValue(clave, out var pagina))
@@ -295,27 +299,21 @@ namespace BrosLMV.DescargasUI
                 _paginas[clave] = pagina;
             }
             Contenido.Content = pagina;
+            if (parametro != null && pagina is INavegable nav) nav.Abrir(parametro);
         }
+
+        private string _destinoPendiente;
 
         private UserControl CrearPagina(string clave)
         {
             switch (clave)
             {
-                case "panel": return new PaginaPanel(_sesion, Navegar);
-                case "cfdi": return new PaginaCfdi(_sesion);
+                case "inicio": return new PaginaInicio(_sesion, Navegar);
+                case "comprobantes": return new PaginaCfdi(_sesion);
                 case "descargas": return new PaginaDescargas(_sesion);
-                case "indicadores": return new PaginaIndicadores(_sesion);
-                case "cobertura": return new PaginaCobertura(_sesion);
-                case "conciliacion": return new PaginaConciliacion(_sesion);
-                case "mapa": return new PaginaMapa(_sesion);
-                case "terceros": return new PaginaTerceros(_sesion);
-                case "cancelaciones": return new PaginaCancelaciones(_sesion);
-                case "vinculos": return new PaginaVinculos(_sesion);
+                case "cargar": return new PaginaCargar(_sesion, Navegar);
                 case "reportes": return new PaginaReportes(_sesion);
-                case "salud": return new PaginaSalud(_sesion);
-                case "automatizacion": return new PaginaAutomatizacion();
-                case "registro": return new PaginaRegistro(_sesion);
-                case "empresas": return new PaginaEmpresas(_sesion, Navegar);
+                case "ajustes": return new PaginaAjustes(_sesion, Navegar);
                 default: return null;
             }
         }
@@ -324,11 +322,11 @@ namespace BrosLMV.DescargasUI
         {
             var boton = new Button { Style = (Style)FindResource("Primary"), Content = "Agregar una empresa", Margin = new Thickness(0, 18, 0, 0), HorizontalAlignment = HorizontalAlignment.Center };
             ui_Glifo(boton, G.Agregar);
-            boton.Click += (s, e) => NavEmpresas.IsChecked = true;
+            boton.Click += (s, e) => Navegar("ajustes:empresas");
             var contenido = new StackPanel { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center, MaxWidth = 420 };
             contenido.Children.Add(new TextBlock { Text = "", FontFamily = (FontFamily)FindResource("FuenteIconos"), FontSize = 40, Foreground = (Brush)FindResource("PincelBordeFuerte"), HorizontalAlignment = HorizontalAlignment.Center });
             contenido.Children.Add(new TextBlock { Text = "Aún no hay una empresa", Style = (Style)FindResource("TextoTitulo"), Margin = new Thickness(0, 14, 0, 0), HorizontalAlignment = HorizontalAlignment.Center });
-            contenido.Children.Add(new TextBlock { Text = "Agrega tu e.firma para descargar los CFDI de una empresa y empezar a trabajar con ellos.", Style = (Style)FindResource("TextoSecundario"), TextAlignment = TextAlignment.Center, Margin = new Thickness(0, 6, 0, 0) });
+            contenido.Children.Add(new TextBlock { Text = "Agrega su e.firma para descargar sus comprobantes y empezar a trabajar.", Style = (Style)FindResource("TextoSecundario"), TextAlignment = TextAlignment.Center, Margin = new Thickness(0, 6, 0, 0) });
             contenido.Children.Add(boton);
             return new UserControl { Content = contenido };
         }

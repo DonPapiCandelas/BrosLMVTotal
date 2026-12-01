@@ -41,7 +41,7 @@ namespace BrosLMV.DescargasUI
             _existentes = cfdis.Where(c => !string.IsNullOrEmpty(c.RutaArchivoXml) && File.Exists(c.RutaArchivoXml)).ToList();
             _faltantes = cfdis.Count - _existentes.Count;
 
-            LblTitulo.Text = "Descargar " + cfdis.Count + " CFDI";
+            LblTitulo.Text = "Copiar " + cfdis.Count + (cfdis.Count == 1 ? " XML" : " XML");
             LblSubtitulo.Text = _faltantes == 0
                 ? "Se copiarán los " + _existentes.Count + " XML ya descargados (esto no vuelve a pedir nada al SAT)."
                 : _existentes.Count + " tienen su XML en disco y se pueden copiar. " + _faltantes + " no tienen el archivo disponible y se omitirán.";

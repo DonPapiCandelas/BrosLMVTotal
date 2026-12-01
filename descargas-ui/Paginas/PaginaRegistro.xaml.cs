@@ -42,7 +42,7 @@ namespace BrosLMV.DescargasUI.Paginas
         {
             InitializeComponent();
             _s = sesion;
-            foreach (var dia in new[] { "LUN", "MAR", "MIÉ", "JUE", "VIE", "SÁB", "DOM" })
+            foreach (var dia in new[] { "lun", "mar", "mié", "jue", "vie", "sáb", "dom" })
                 CabeceraDias.Children.Add(new TextBlock { Text = dia, Style = (Style)FindResource("TextoRotulo"), HorizontalAlignment = HorizontalAlignment.Center });
             LblRuta.Text = Bitacora.CarpetaLogs;
             CargarMeses();
@@ -66,7 +66,7 @@ namespace BrosLMV.DescargasUI.Paginas
         {
             var actividad = BrosSatDb.ObtenerActividadDescargas(_s.Conn, _s.Empresa.RFC, _mes, _mes.AddMonths(1));
             var porDia = actividad.ToDictionary(x => x.Fecha.Date, x => x);
-            LblMes.Text = Es.TextInfo.ToTitleCase(_mes.ToString("MMMM yyyy", Es));
+            LblMes.Text = char.ToUpper(_mes.ToString("MMMM yyyy", Es)[0]) + _mes.ToString("MMMM yyyy", Es).Substring(1);
             LblMesCantidad.Text = actividad.Sum(x => x.Cantidad).ToString("N0");
             LblDiasActivos.Text = actividad.Count.ToString("N0");
             var ultima = actividad.OrderByDescending(x => x.Fecha).FirstOrDefault();

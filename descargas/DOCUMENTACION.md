@@ -4,6 +4,30 @@
 
 ## Historial de versiones del instalador
 
+### 3.5.0 — 2026-12-01 — Ningún XML perdido, servicio que no falla en silencio e interfaz nueva
+
+**Metadata: confirmada.** La descarga de Metadata (el reporte del SAT de qué CFDI existen) **funciona y está probada con clientes reales** en producción (confirmado por el dueño, 2026-11-30): se descargan los reportes, llenan `CfdiMetadata` y alimentan la verificación «el SAT reporta N vigentes y los N están descargados». La investigación de 2026-10-02 (más abajo) queda como historia; ya no es una hipótesis.
+
+Ningún XML perdido (regla número uno):
+- **Desfase de segundos** (`Cola/DesfaseSolicitud.cs`, una sola función): el SAT rechaza una solicitud con exactamente los mismos parámetros (5002, «Se han agotado las solicitudes de por vida»), pero acepta como nueva una que cambie un segundo. Ante esos rechazos, y cada vez que se vuelve a pedir un rango (barrido, retroactivo, faltantes, paquete perdido, «Nueva descarga» manual, `--solicitar`), se manda una variante **ensanchada** (inicio −1 s, fin +1 s, inicio −2 s…): nunca se achica el rango ni se repite una variante. Sustituye al ensanche por días.
+- **Un XML que no se pudo guardar ya no se pierde**: el ZIP del SAT se guarda primero en `<carpeta>\_paquetes`; si algún XML falla, el paquete queda pendiente y se reprocesa desde ese ZIP sin volver a pedírselo al SAT; tras 6 reintentos el rango deja de contar como cubierto y se vuelve a pedir. Barrido horario de XML que están en disco y no en la base. Un fallo con Comercial nunca impide guardar el CFDI.
+- **Días cubiertos solo si se pidieron completos** (`Huecos.DiasCompletos`): una variante que empieza 23:59:59 del día anterior no da por descargado ese día. El retroactivo pedía el último día hasta las 00:00 y lo contaba como cubierto; ahora llega a 23:59:59.
+- **Freno**: 8 rechazos seguidos del SAT por empresa/dirección/tipo pausan las solicitudes 3 h (un aviso, una vez).
+- **Candado común** (`sp_getapplock`) para servicio, CLI e interfaz: ya no descargan el mismo paquete a la vez.
+- **ADD**: los XML que CONTPAQi rechaza se recuerdan (`AddCargaRechazada`) y no se reintentan cada pasada; si no hay XML nuevos no se recorre nada.
+
+Servicio que no falla en silencio:
+- **Contraseña cifrada**: `servicio.json` y `config.json` guardaban la cadena de conexión (con la contraseña de SQL) en texto plano. Ahora van cifradas (DPAPI de máquina) y `servicio.json` solo lo leen SYSTEM y Administradores; el formato viejo se migra solo al leerlo. Después de actualizar conviene **cambiar la contraseña de SQL** que estuvo expuesta.
+- **Instalador honesto**: solo dice «Listo» si el servicio quedó corriendo. **Recuperación sin límite** (antes 3 reinicios en 24 h y se quedaba detenido) e inicio automático retrasado; se aplica también al actualizar.
+- **Vigilante**: tarea programada cada 15 min (`--vigilar`) que levanta el servicio si se detuvo y lo anota. Nada sale del equipo.
+- **Bitácora con niveles** `[INFO]`/`[AVISO]`/`[ERROR]`; los hallazgos de Salud se anotan solo cuando aparecen, cambian o se resuelven (antes, cada hora como «ERROR»); rotación a 20 MB y borrado a 12 meses.
+- **Versión visible** (3.5.0) en la aplicación, la bitácora y los archivos (antes decían 0.0.0.0). Única fuente: `descargas/VersionDescargas.props`.
+- **«Copiar diagnóstico»** completo (versión, servicio, latido, avisos, errores recientes), sin contraseñas y con RFC enmascarados. Tiempos límite explícitos en las llamadas al SAT.
+
+Interfaz nueva (de 15 pantallas a 5 + Ajustes): **Inicio** con la franja «¿falta algún XML?» contra el reporte del SAT, **Comprobantes**, **Descargas del SAT** (año mes por mes), **Cargar a CONTPAQi** (Comercial, Contabilidad y Premium en un solo lugar), **Reportes** (selector) y **Ajustes** (empresas, descarga automática, salud, actividad, avanzado). Alta de empresa como asistente de 3 pasos. Sin emojis, sin jerga técnica a la vista, colores solo desde `Tokens.xaml`.
+
+Pruebas: 131 (antes 81). Para volver atrás: etiqueta `respaldo/descargas-antes-confiable`.
+
 ### 3.4.0 — 2026-10-18 — Contabilizador, fase 3.1: «Terceros y cuentas»
 
 - **Agregado**: sección **CONTABILIZADOR → Terceros y cuentas** (solo para empresas con Contabilidad). La cuenta de cada cliente y proveedor **por rol y por moneda**: provisión, gasto, provisión/gasto complementarias, anticipo, cliente, ingreso. Un proveedor puede tener cuenta en pesos, en dólares y en euros, y otra de anticipos; ya no depende del campo único de Contabilidad.
@@ -120,7 +144,7 @@
 - **Corregido**: la tabla de **Conciliación mensual** salía con las columnas Tipo, SAT reporta, Vigentes, Cancelados, XML descargados y Faltan vacías (la fila exponía campos y WPF solo enlaza propiedades).
 - Esquema SQL: solo se agrega la tabla `IndicadorPersonalizado` (se crea sola al abrir la aplicación); nada existente cambia.
 
-### Sin publicar — 2026-10-02 — Metadatos al estilo SmartXML (hipótesis por medir) y renovación del token
+### Sin publicar — 2026-10-02 — Metadatos al estilo SmartXML y renovación del token (Metadata confirmada después: ver 3.5.0)
 
 - **Cambiado**: Metadata ya no se pide por meses cerrados del pasado. Cada hora (nunca de 00:00 a 00:59) y por dirección se piden **dos rangos que terminan hoy 23:59:59**: del 1-ene del año a hoy y de hace 3 días a hoy. Recibidos manda `EstadoComprobante="Todos"`; Emitidos no manda el atributo (`AutoSolicitador.MetadatosAsync`, origen `SmartXML` en `SolicitudDescarga`).
 - **Por qué**: según el dueño, SmartXML (el sistema anterior) sí descargaba metadatos con esa cadencia y esos rangos. **Ese dato no está en este repositorio y no se pudo verificar desde aquí.** No está demostrado cuál de los factores (rango, cadencia, hora, `Todos`) importa; se replica lo que se dice que funcionaba y se mide.
@@ -136,9 +160,9 @@
 | Meses cerrados, sin `EstadoComprobante` | 13 solicitudes (agosto) | Ninguna terminó (se creyó un estado «0» perdido: bug 18, real pero no era la causa de fondo) |
 | Meses cerrados, `EstadoComprobante="Todos"` | 18 solicitudes (2026-10-01) | Siguieron «Aceptada» hasta vencer |
 | Ráfaga de verificaciones | hasta 18 cada 10 min | 17 × 404 «Error no controlado», 3 × 300 «Token inválido» (bugs 25 y 26) |
-| Dos rangos hasta hoy, cada hora (estilo SmartXML) | implementado, **aún sin ejecutar** | pendiente |
+| Dos rangos hasta hoy, cada hora (estilo SmartXML) | en producción con clientes | **Funciona**: los reportes terminan y llenan `CfdiMetadata` (confirmado 2026-11-30) |
 
-En total, de unas 66 solicitudes de Metadata de la empresa de pruebas **ninguna llegó a «Terminada»** y `CfdiMetadata` sigue vacía. Para medir el intento nuevo: `SELECT Tipo, Estatus, COUNT(*) FROM SolicitudDescarga WHERE TipoSolicitud='Metadata' AND Origen='SmartXML' GROUP BY Tipo, Estatus` (debe aparecer «Terminada» en minutos). Si no aparece en 24 h, el factor no era la forma de la petición.
+**Resuelto (2026-11-30): Metadata funciona y está probada con clientes reales.** Lo que sigue es el registro de la investigación anterior. En total, de unas 66 solicitudes de Metadata de la empresa de pruebas **ninguna llegó a «Terminada»** y `CfdiMetadata` sigue vacía. Para medir el intento nuevo: `SELECT Tipo, Estatus, COUNT(*) FROM SolicitudDescarga WHERE TipoSolicitud='Metadata' AND Origen='SmartXML' GROUP BY Tipo, Estatus` (debe aparecer «Terminada» en minutos). Si no aparece en 24 h, el factor no era la forma de la petición.
 
 ### 2.4.0 — 2026-10-01 — Rediseño visual ejecutivo y exportación en Excel corporativo
 
@@ -375,6 +399,22 @@ Flujo actual:
 - **Importante**: esto solo aplica a descargas *nuevas*. Los XML ya guardados con la estructura vieja (`xml\<idPaquete>\...`) se quedan donde están — `RutaArchivoXml` en la BD sigue apuntando ahí y sigue funcionando, no se migran solos.
 
 `descargas/Cola/Bitacora.cs` — antes todo salía por `Console.WriteLine`, que se pierde cuando el proceso corre en segundo plano vía Tarea Programada (`/RU SYSTEM`, sin consola visible). Ahora `Bitacora.Escribir`/`EscribirError` imprimen a consola (igual que antes, para uso interactivo) **y** agregan una línea con timestamp a un archivo mensual en `%LOCALAPPDATA%\BrosLMV\Descargas\logs\broslmv-YYYY-MM.log` — ubicación **fija**, no relativa a desde dónde corre el proceso. Usado en las rutas desatendidas: `SolicitudWorker`, `AutoTodasAsync`, `AutoSolicitarTodasAsync`, `VerificarEstatusAsync`. Visor dentro de la app: `BitacoraWindow` (selector de mes, botón "Abrir carpeta").
+
+### 7.2 Rediseño de la interfaz (2026-11-30)
+
+El dueño pidió quitar lo innecesario y lo que «parece hecho por IA». Se reorganizó solo la interfaz; no cambió la lógica de descarga ni del SAT.
+
+- **Menú**: Inicio · Comprobantes · Descargas del SAT · Cargar a CONTPAQi · Reportes y, aparte, Ajustes. Al pie: empresa activa, vigencia de la e.firma y versión.
+  Fondo plano del tema claro, sin secciones en mayúsculas.
+- **Inicio** (antes Panel): franja de completitud (lo que el SAT reporta como vigente contra lo descargado), nuevos hoy, cancelados del mes, por cargar a CONTPAQi,
+  lo último que llegó y el estado de la descarga automática. «Cargar XML o ZIP» y «Nueva descarga» abren directo su diálogo.
+- **Comprobantes** (antes CFDI): buscador, recibidos/emitidos, mes y «Filtros» plegado; las acciones (copiar XML, Excel, crear documento en Comercial) aparecen con selección.
+- **Descargas del SAT**: un año con sus 12 meses (verde completo, ámbar con faltantes, gris sin datos) y el detalle del mes. Absorbe Cobertura por año y Conciliación mensual.
+- **Cargar a CONTPAQi**: una tarjeta por sistema (Comercial, Contabilidad/ADD, Premium) con una acción principal. Absorbe el Mapa de CFDI, Vínculos y Cancelaciones, y muestra los rechazados por el ADD.
+- **Reportes**: un selector de reporte en lugar de pestañas; el Expediente, el Informe ejecutivo y los Indicadores fiscales son reportes del mismo selector.
+- **Ajustes**: Empresas, Descarga automática, Salud, Actividad y Avanzado (base de datos, respaldo, indicadores propios y Terceros y cuentas).
+- **Asistente de empresa**: tres pasos (e.firma, desde cuándo, conectar con CONTPAQi). La contabilidad se configura solo ahí.
+- Limpieza general: colores solo desde `Estilos\Tokens.xaml`, sin gradientes ni sombras decorativas, sin emojis, textos en mayúsculas normales y sin jerga.
 
 ## 8. Uso del CLI (`descargas/Program.cs`)
 

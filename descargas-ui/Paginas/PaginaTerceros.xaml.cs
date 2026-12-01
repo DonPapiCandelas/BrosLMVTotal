@@ -48,7 +48,7 @@ namespace BrosLMV.DescargasUI.Paginas
                 _terceros = ContaDatos.ObtenerTerceros(_s.Conn, Rfc);
                 var ult = ContaDatos.UltimaSincronizacion(_s.Conn, Rfc);
                 var cfg = BrosSatDb.ObtenerContabilidad(_s.Conn, Rfc);
-                LblEstado.Text = cfg == null ? "Esta empresa no tiene Contabilidad configurada. Configúrala en «Empresas y e.firma» → Editar."
+                LblEstado.Text = cfg == null ? "Esta empresa no tiene Contabilidad configurada. Configúrala en Ajustes > Empresas."
                     : ult == null ? "Aún no has sincronizado con Contabilidad (" + cfg.BaseDatos + "). Pulsa «Sincronizar con Contabilidad»: se leen el catálogo de cuentas, los clientes y proveedores, y las cuentas que ya tienen. No se modifica nada en Contabilidad."
                     : "Última sincronización: " + ult.Value.ToLocalTime().ToString("yyyy-MM-dd HH:mm") + " · " + _terceros.Count.ToString("N0") + " terceros · " + _terceros.Sum(t => t.Asignaciones.Count).ToString("N0") + " cuentas asignadas. Doble clic en un tercero para ver o cambiar sus cuentas.";
                 Pintar();
@@ -89,7 +89,7 @@ namespace BrosLMV.DescargasUI.Paginas
         {
             if (_ocupado) return;
             var cfg = BrosSatDb.ObtenerContabilidad(_s.Conn, Rfc);
-            if (cfg == null) { MessageBox.Show(Ventana, "Esta empresa no tiene Contabilidad configurada. Configúrala en «Empresas y e.firma» → Editar.", "Terceros y cuentas", MessageBoxButton.OK, MessageBoxImage.Information); return; }
+            if (cfg == null) { MessageBox.Show(Ventana, "Esta empresa no tiene Contabilidad configurada. Configúrala en Ajustes > Empresas.", "Terceros y cuentas", MessageBoxButton.OK, MessageBoxImage.Information); return; }
             _ocupado = true; BtnSincronizar.IsEnabled = false;
             try
             {

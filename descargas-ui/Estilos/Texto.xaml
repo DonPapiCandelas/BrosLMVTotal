@@ -46,12 +46,11 @@
     <Setter Property="FontSize" Value="12"/>
     <Setter Property="Foreground" Value="{StaticResource PincelTexto3}"/>
   </Style>
-  <!-- Rótulo pequeño en mayúsculas encima de un dato o de un grupo (el texto ya se escribe en mayúsculas). -->
+  <!-- Rótulo pequeño (mayúsculas normales) encima de un dato o de un grupo. -->
   <Style x:Key="TextoRotulo" TargetType="TextBlock">
     <Setter Property="FontSize" Value="11"/>
     <Setter Property="FontWeight" Value="SemiBold"/>
     <Setter Property="Foreground" Value="{StaticResource PincelTexto3}"/>
-    <Setter Property="Typography.Capitals" Value="AllSmallCaps"/>
   </Style>
   <Style x:Key="TextoCifra" TargetType="TextBlock">
     <Setter Property="FontFamily" Value="{StaticResource FuenteTitulos}"/>

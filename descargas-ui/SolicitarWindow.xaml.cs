@@ -45,12 +45,12 @@ namespace BrosLMV.DescargasUI
         {
             if (FechaDesde.SelectedDate == null || FechaHasta.SelectedDate == null)
             {
-                MessageBox.Show(this, "Selecciona ambas fechas.", "Falta informacion", MessageBoxButton.OK, MessageBoxImage.Warning);
+                MessageBox.Show(this, "Elige las dos fechas.", "Falta información", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
             if (FechaDesde.SelectedDate > FechaHasta.SelectedDate)
             {
-                MessageBox.Show(this, "La fecha \"Desde\" no puede ser posterior a \"Hasta\".", "Rango invalido", MessageBoxButton.OK, MessageBoxImage.Warning);
+                MessageBox.Show(this, "La fecha \"Desde\" no puede ser posterior a \"Hasta\".", "Rango inválido", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
 
@@ -61,8 +61,8 @@ namespace BrosLMV.DescargasUI
 
             int totalReal = Chunks.Count * 2; // cada mes = 1 solicitud CFDI + 1 Metadata
             string detalle = Chunks.Count == 1
-                ? "1 mes -> 2 solicitudes reales (CFDI + Metadata)."
-                : Chunks.Count + " meses -> " + totalReal + " solicitudes reales (CFDI + Metadata de cada uno).";
+                ? "1 mes: 2 solicitudes al SAT (los XML y el reporte del SAT)."
+                : Chunks.Count + " meses: " + totalReal + " solicitudes al SAT (los XML y el reporte del SAT de cada mes).";
             var r = MessageBox.Show(this,
                 "Este rango se va a partir en " + detalle + "\n\n¿Confirmas que quieres gastar " + totalReal + " solicitud(es) de tu cupo diario?",
                 "Confirmar", MessageBoxButton.YesNo, MessageBoxImage.Warning);

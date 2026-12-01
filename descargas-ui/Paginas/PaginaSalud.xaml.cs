@@ -1,4 +1,4 @@
-﻿// BrosLMV - Botones personalizados para CONTPAQi Comercial PRO
+// BrosLMV - Botones personalizados para CONTPAQi Comercial PRO
 // Copyright (C) 2026 Cristofer Candelas Garcia
 //
 // This program is free software: you can redistribute it and/or modify
@@ -23,6 +23,7 @@ using System.Text;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using BrosLMV.Descargas.Cola;
 using BrosLMV.Descargas.Datos;
 
 namespace BrosLMV.DescargasUI.Paginas
@@ -31,6 +32,8 @@ namespace BrosLMV.DescargasUI.Paginas
     {
         private readonly Sesion _s;
         private string _textoPlano = "";
+        private readonly System.Collections.Generic.List<string> _hallazgosDiag = new System.Collections.Generic.List<string>();
+        private System.Collections.Generic.List<EmpresaFila> _empresasDiag = new System.Collections.Generic.List<EmpresaFila>();
 
         public PaginaSalud(Sesion sesion)
         {
@@ -52,6 +55,7 @@ namespace BrosLMV.DescargasUI.Paginas
             try
             {
                 Contenido.Children.Clear();
+                _hallazgosDiag.Clear();
                 var texto = new StringBuilder();
                 var activas = BrosSatDb.ObtenerEmpresas(_s.Conn).Where(e => e.Activa).OrderByDescending(e => _s.Empresa != null && e.EmpresaID == _s.Empresa.EmpresaID).ToList();
                 if (activas.Count == 0)
@@ -60,6 +64,7 @@ namespace BrosLMV.DescargasUI.Paginas
                     LblResumen.Text = "No hay empresas activas en el catálogo.";
                     return;
                 }
+                _empresasDiag = activas;
                 int criticos = 0, avisos = 0;
                 foreach (var empresa in activas)
                 {
@@ -89,12 +94,14 @@ namespace BrosLMV.DescargasUI.Paginas
                         fila.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(250) });
                         fila.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                         var punto = new System.Windows.Shapes.Ellipse { Width = 9, Height = 9, Fill = ColorNivel(h.Nivel), VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 5, 0, 0) };
-                        var tema = new TextBlock { Text = h.Tema, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap };
-                        var detalle = new TextBlock { Text = h.Detalle, Style = (Style)FindResource("TextoSecundario") };
+                        var trad = TraductorSalud.Traducir(h);
+                        var tema = new TextBlock { Text = trad.Titulo, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap };
+                        var detalle = new TextBlock { Text = trad.Texto, Style = (Style)FindResource("TextoSecundario") };
                         Grid.SetColumn(tema, 1); Grid.SetColumn(detalle, 2);
                         fila.Children.Add(punto); fila.Children.Add(tema); fila.Children.Add(detalle);
                         filas.Children.Add(fila);
                         texto.AppendLine("  [" + Etiqueta(h.Nivel) + "] " + h.Tema + ": " + h.Detalle);
+                        if (h.Nivel != NivelSalud.Ok) _hallazgosDiag.Add("[" + Etiqueta(h.Nivel) + "] " + empresa.Nombre + " - " + h.Tema + ": " + h.Detalle);
                     }
                     panel.Children.Add(filas);
                     texto.AppendLine();
@@ -108,11 +115,35 @@ namespace BrosLMV.DescargasUI.Paginas
             finally { Cursor = System.Windows.Input.Cursors.Arrow; }
         }
 
+        // Copia el DIAGNOSTICO completo (no solo el resumen): version, servicio y su recuperacion, ultimo latido, empresas (RFC
+        // enmascarado), hallazgos y las ultimas 200 lineas de la bitacora con Aviso/Error. Nunca contrasenas (ver Diagnostico).
         private void BtnCopiar_Click(object sender, RoutedEventArgs e)
         {
-            if (string.IsNullOrEmpty(_textoPlano)) return;
-            Clipboard.SetText(_textoPlano);
-            MessageBox.Show(Window.GetWindow(this), "El resumen de salud se copió al portapapeles.", "BrosLMV", MessageBoxButton.OK, MessageBoxImage.Information);
+            string texto;
+            try
+            {
+                var (estado, recuperacion) = Diagnostico.ConsultarServicio();
+                var d = new DatosDiagnostico
+                {
+                    VersionApp = InfoProducto.Version,
+                    EstadoServicio = estado,
+                    RecuperacionServicio = recuperacion,
+                    UltimoLatidoUtc = BrosSatDb.LeerEstado(_s.Conn, Salud.ClaveLatido),
+                    VersionServicio = BrosSatDb.LeerEstadoTexto(_s.Conn, Salud.ClaveLatido),
+                    LineasBitacora = Bitacora.UltimasLineas(200, NivelBitacora.Aviso)
+                };
+                foreach (var emp in _empresasDiag) d.Empresas.Add((emp.Nombre, emp.RFC));
+                d.Hallazgos.AddRange(_hallazgosDiag);
+                texto = Diagnostico.Armar(d);
+            }
+            catch (Exception ex)
+            {
+                texto = string.IsNullOrEmpty(_textoPlano)
+                    ? "No se pudo armar el diagnostico: " + Diagnostico.Limpiar(ex.Message)
+                    : Diagnostico.Limpiar(_textoPlano) + "\n(No se pudo completar el diagnostico: " + Diagnostico.Limpiar(ex.Message) + ")";
+            }
+            Clipboard.SetText(texto);
+            MessageBox.Show(Window.GetWindow(this), "El diagnóstico completo se copió al portapapeles (sin contraseñas; RFC enmascarados). Pégalo donde lo necesites.", "BrosLMV", MessageBoxButton.OK, MessageBoxImage.Information);
         }
     }
 }

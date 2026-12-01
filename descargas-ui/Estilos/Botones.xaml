@@ -71,8 +71,8 @@
       <SolidColorBrush x:Key="BtnFondoPresionado" Color="{StaticResource AcentoPresionado}"/>
       <SolidColorBrush x:Key="BtnBorde" Color="{StaticResource Acento}"/>
       <SolidColorBrush x:Key="BtnBordeHover" Color="{StaticResource AcentoHover}"/>
-      <SolidColorBrush x:Key="BtnFondoOff" Color="#B9CDF3"/>
-      <SolidColorBrush x:Key="BtnBordeOff" Color="#B9CDF3"/>
+      <SolidColorBrush x:Key="BtnFondoOff" Color="{StaticResource AcentoDeshabilitado}"/>
+      <SolidColorBrush x:Key="BtnBordeOff" Color="{StaticResource AcentoDeshabilitado}"/>
     </Style.Resources>
   </Style>
 
@@ -81,7 +81,7 @@
       <SolidColorBrush x:Key="BtnTexto" Color="{StaticResource Texto}"/>
       <SolidColorBrush x:Key="BtnFondo" Color="{StaticResource Superficie}"/>
       <SolidColorBrush x:Key="BtnFondoHover" Color="{StaticResource SuperficieHover}"/>
-      <SolidColorBrush x:Key="BtnFondoPresionado" Color="#E6ECF5"/>
+      <SolidColorBrush x:Key="BtnFondoPresionado" Color="{StaticResource SuperficiePresionada}"/>
       <SolidColorBrush x:Key="BtnBorde" Color="{StaticResource BordeFuerte}"/>
       <SolidColorBrush x:Key="BtnBordeHover" Color="{StaticResource Texto3}"/>
       <SolidColorBrush x:Key="BtnFondoOff" Color="{StaticResource Superficie2}"/>
@@ -119,12 +119,12 @@
     <Style.Resources>
       <SolidColorBrush x:Key="BtnTexto" Color="White"/>
       <SolidColorBrush x:Key="BtnFondo" Color="{StaticResource Ok}"/>
-      <SolidColorBrush x:Key="BtnFondoHover" Color="#116A33"/>
-      <SolidColorBrush x:Key="BtnFondoPresionado" Color="#0E5A2B"/>
+      <SolidColorBrush x:Key="BtnFondoHover" Color="{StaticResource OkHover}"/>
+      <SolidColorBrush x:Key="BtnFondoPresionado" Color="{StaticResource OkPresionado}"/>
       <SolidColorBrush x:Key="BtnBorde" Color="{StaticResource Ok}"/>
-      <SolidColorBrush x:Key="BtnBordeHover" Color="#116A33"/>
-      <SolidColorBrush x:Key="BtnFondoOff" Color="#A9D4B8"/>
-      <SolidColorBrush x:Key="BtnBordeOff" Color="#A9D4B8"/>
+      <SolidColorBrush x:Key="BtnBordeHover" Color="{StaticResource OkHover}"/>
+      <SolidColorBrush x:Key="BtnFondoOff" Color="{StaticResource OkDeshabilitado}"/>
+      <SolidColorBrush x:Key="BtnBordeOff" Color="{StaticResource OkDeshabilitado}"/>
     </Style.Resources>
   </Style>
 
@@ -133,5 +133,27 @@
     <Setter Property="Padding" Value="0"/>
     <Setter Property="MinHeight" Value="34"/>
     <Setter Property="MinWidth" Value="34"/>
+  </Style>
+
+  <!-- Encabezado plegable: texto con una flecha; al marcarlo se despliega lo que el formulario esconde. -->
+  <Style x:Key="Plegable" TargetType="ToggleButton">
+    <Setter Property="Cursor" Value="Hand"/>
+    <Setter Property="Foreground" Value="{StaticResource PincelAcento}"/>
+    <Setter Property="FontWeight" Value="SemiBold"/>
+    <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="ToggleButton">
+          <StackPanel Orientation="Horizontal" Background="Transparent">
+            <ContentPresenter VerticalAlignment="Center"/>
+            <TextBlock x:Name="Flecha" Text="&#xE70D;" FontFamily="{StaticResource FuenteIconos}" FontSize="9" Margin="8,2,0,0" VerticalAlignment="Center"/>
+          </StackPanel>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True"><Setter Property="Foreground" Value="{StaticResource PincelAcentoHover}"/></Trigger>
+            <Trigger Property="IsChecked" Value="True"><Setter TargetName="Flecha" Property="Text" Value="&#xE70E;"/></Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
   </Style>
 </ResourceDictionary>

@@ -14,7 +14,8 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-// PaginaEmpresas.xaml.cs -- catalogo de empresas: alta, edicion, baja, respaldo cifrado y la vigencia de cada e.firma.
+// PaginaEmpresas.xaml.cs -- catalogo de empresas (dentro de Ajustes): alta y edicion con el asistente, baja y la vigencia de cada e.firma.
+// El respaldo cifrado de las empresas vive en Ajustes > Avanzado.
 
 using System;
 using System.Collections.Generic;
@@ -58,8 +59,6 @@ namespace BrosLMV.DescargasUI.Paginas
             var filas = _s.Empresas.Select(Vista).ToList();
             GridEmpresas.ItemsSource = filas;
             Vacio.Visibility = filas.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-            CardEmpresas.Text = filas.Count.ToString("N0");
-            CardCfdi.Text = filas.Sum(f => f.Fila.TotalCfdi).ToString("N0");
         }
 
         private EmpresaVista Vista(EmpresaRow e)
@@ -76,7 +75,7 @@ namespace BrosLMV.DescargasUI.Paginas
                         if (dias < 0) { texto = "Venció el " + cer.NotAfter.ToString("dd/MM/yyyy"); estilo = "PastillaCritica"; }
                         else if (dias <= 7) { texto = "Vence en " + dias + (dias == 1 ? " día" : " días"); estilo = "PastillaCritica"; }
                         else if (dias <= 30) { texto = "Vence en " + dias + " días"; estilo = "PastillaAviso"; }
-                        else { texto = "Vigente · " + cer.NotAfter.ToString("dd/MM/yyyy"); estilo = "PastillaOk"; }
+                        else { texto = "Vence " + cer.NotAfter.ToString("dd/MM/yyyy"); estilo = "PastillaOk"; }
                     }
                 }
             }
@@ -102,14 +101,16 @@ namespace BrosLMV.DescargasUI.Paginas
             var sel = Seleccionada();
             if (sel == null) return;
             _s.Seleccionar(sel);
-            _navegar("panel");
+            _navegar("inicio");
         }
 
         private void BtnUsar_Click(object sender, RoutedEventArgs e)
         {
             _s.Seleccionar((EmpresaRow)((Button)sender).Tag);
-            _navegar("panel");
+            _navegar("inicio");
         }
+
+        public void NuevaEmpresa() => BtnAgregarEmpresa_Click(null, null);
 
         private void BtnAgregarEmpresa_Click(object sender, RoutedEventArgs e)
         {
@@ -120,51 +121,21 @@ namespace BrosLMV.DescargasUI.Paginas
         private void BtnEditar_Click(object sender, RoutedEventArgs e)
         {
             var fila = (EmpresaRow)((Button)sender).Tag;
-            var dlg = new EmpresaWindow(_s.Conn, Sesion.AFila(fila)) { Owner = Ventana };
+            // Se abre en el paso que corresponde: la e.firma si falta o venció; si no, la conexión con CONTPAQi.
+            var info = FielInfo.LeerCer(fila.RutaCer);
+            int paso = info == null || info.Vence < DateTime.Now ? 1 : 3;
+            var dlg = new EmpresaWindow(_s.Conn, Sesion.AFila(fila), paso) { Owner = Ventana };
             if (dlg.ShowDialog() == true) { _s.RecargarEmpresas(); Pintar(); }
         }
 
         private void BtnEliminar_Click(object sender, RoutedEventArgs e)
         {
             var fila = (EmpresaRow)((Button)sender).Tag;
-            var r = MessageBox.Show(Ventana, "¿Eliminar «" + fila.Nombre + "» del catálogo?\n\nNo se borran los CFDI ya descargados; solo se quita la e.firma guardada.",
+            var r = MessageBox.Show(Ventana, "¿Quitar «" + fila.Nombre + "» de la lista?\n\nNo se borran los comprobantes ya descargados; solo se quita la e.firma guardada.",
                 "Confirmar", MessageBoxButton.YesNo, MessageBoxImage.Question);
             if (r != MessageBoxResult.Yes) return;
             BrosSatDb.EliminarEmpresa(_s.Conn, fila.EmpresaID);
             _s.RecargarEmpresas(); Pintar();
-        }
-
-        // Respaldo cifrado de la configuracion de las empresas (e.firma, contrasenas, carpetas, conexion a Comercial).
-        private void BtnRespaldo_Click(object sender, RoutedEventArgs e)
-        {
-            var r = MessageBox.Show(Ventana,
-                "¿Qué quieres hacer?\n\nSí = EXPORTAR un respaldo cifrado de todas las empresas.\nNo = IMPORTAR un respaldo (por ejemplo, en un servidor nuevo).\n\n" +
-                "El archivo queda protegido con una contraseña que tú eliges y no se envía a ningún lado.",
-                "Respaldo de empresas", MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
-            try
-            {
-                if (r == MessageBoxResult.Yes)
-                {
-                    var dlg = new Microsoft.Win32.SaveFileDialog { Filter = "Respaldo BrosLMV (*.brosbk)|*.brosbk", FileName = "empresas_" + DateTime.Today.ToString("yyyyMMdd") + ".brosbk" };
-                    if (dlg.ShowDialog(Ventana) != true) return;
-                    var pw = new ContrasenaRespaldoWindow(true, "Contraseña del respaldo") { Owner = Ventana };
-                    if (pw.ShowDialog() != true) return;
-                    int n = Respaldo.Exportar(_s.Conn, dlg.FileName, pw.Contrasena);
-                    MessageBox.Show(Ventana, n + " empresa(s) respaldadas en:\n" + dlg.FileName + "\n\nGuarda el archivo y la contraseña en lugares distintos.", "BrosLMV", MessageBoxButton.OK, MessageBoxImage.Information);
-                }
-                else if (r == MessageBoxResult.No)
-                {
-                    var dlg = new Microsoft.Win32.OpenFileDialog { Filter = "Respaldo BrosLMV (*.brosbk)|*.brosbk" };
-                    if (dlg.ShowDialog(Ventana) != true) return;
-                    var pw = new ContrasenaRespaldoWindow(false, "Contraseña del respaldo") { Owner = Ventana };
-                    if (pw.ShowDialog() != true) return;
-                    string destino = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "BrosLMV", "Descargas", "fiel");
-                    int n = Respaldo.Importar(_s.Conn, dlg.FileName, pw.Contrasena, destino);
-                    _s.RecargarEmpresas(); Pintar();
-                    MessageBox.Show(Ventana, n + " empresa(s) restauradas. Los archivos de la e.firma quedaron en:\n" + destino, "BrosLMV", MessageBoxButton.OK, MessageBoxImage.Information);
-                }
-            }
-            catch (Exception ex) { MessageBox.Show(Ventana, ex.Message, "BrosLMV", MessageBoxButton.OK, MessageBoxImage.Warning); }
         }
     }
 }

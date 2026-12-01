@@ -14,7 +14,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-// EmpresaWindow.xaml.cs -- valida la FIEL (carga real con SatFirmaXml.CargarFiel) ANTES de
+// EmpresaWindow.xaml.cs -- asistente de tres pasos (e.firma, desde cuándo, conectar con CONTPAQi). Valida la FIEL (carga real con SatFirmaXml.CargarFiel) ANTES de
 // guardar, para no descubrir hasta la primera descarga automatica que la contrasena estaba
 // mal escrita. La contrasena se cifra (DPAPI) y se guarda -- nunca queda en texto plano.
 //
@@ -40,7 +40,8 @@ namespace BrosLMV.DescargasUI
         private readonly EmpresaFila _existente;
         public bool SeGuardo { get; private set; }
 
-        internal EmpresaWindow(SqlConnection conn, EmpresaFila existente = null)
+        // pasoInicial: 1 a 3 (0 = el primero). En edición los tres pasos se pueden abrir en cualquier orden.
+        internal EmpresaWindow(SqlConnection conn, EmpresaFila existente = null, int pasoInicial = 0)
         {
             InitializeComponent();
             _conn = conn;
@@ -59,14 +60,14 @@ namespace BrosLMV.DescargasUI
             {
                 PanelAnioInicio.Visibility = Visibility.Collapsed;
                 LblTitulo.Text = "Editar empresa";
+                Title = "Editar empresa";
                 BtnGuardar.Content = "Guardar cambios";
                 TxtNombre.Text = _existente.Nombre;
                 TxtRfc.Text = _existente.RFC;
                 TxtRfc.IsEnabled = false; // cambiar el RFC de una empresa ya usada es riesgoso -- ver DOCUMENTACION
                 TxtCer.Text = _existente.RutaCer;
                 TxtKey.Text = _existente.RutaKey;
-                LblPassword.Text = "Contraseña de la FIEL (dejar en blanco para no cambiarla)";
-                LblPasswordAyuda.Text = "Se guarda cifrada (DPAPI, atada a este equipo). Si la dejas en blanco se conserva la que ya estaba guardada.";
+                LblPassword.Text = "Contraseña (déjala vacía para conservar la que ya está guardada)";
                 TxtCarpetaXml.Text = _existente.CarpetaXml ?? "";
                 TxtPlantilla.Text = _existente.PlantillaNombreArchivo;
                 SeleccionarEstructura(_existente.EstructuraCarpetas);
@@ -86,6 +87,104 @@ namespace BrosLMV.DescargasUI
             _perfilInicial = _existente == null ? new PerfilEmpresa() : BrosSatDb.ObtenerPerfil(_conn, _existente.RFC);
             ChkPerfilComercial.IsChecked = _perfilInicial.ComercialPro; ChkPerfilConta.IsChecked = _perfilInicial.Contabilidad; ChkPerfilPremium.IsChecked = _perfilInicial.ComercialPremium;
             Perfil_Changed(null, null);
+            if (_existente != null) ValidarFirma();
+            IrAPaso(pasoInicial >= 1 && pasoInicial <= 3 ? pasoInicial : 1);
+        }
+
+        // ---- Pasos del asistente ----
+
+        private int _paso = 1;
+        private bool _firmaValida;
+
+        private void IrAPaso(int n)
+        {
+            _paso = n;
+            Panel1.Visibility = n == 1 ? Visibility.Visible : Visibility.Collapsed;
+            Panel2.Visibility = n == 2 ? Visibility.Visible : Visibility.Collapsed;
+            Panel3.Visibility = n == 3 ? Visibility.Visible : Visibility.Collapsed;
+            Paso1.IsChecked = n == 1; Paso2.IsChecked = n == 2; Paso3.IsChecked = n == 3;
+            bool edicion = _existente != null;
+            BtnAtras.Visibility = n > 1 ? Visibility.Visible : Visibility.Collapsed;
+            BtnSiguiente.Visibility = n < 3 ? Visibility.Visible : Visibility.Collapsed;
+            BtnGuardar.Visibility = n == 3 || edicion ? Visibility.Visible : Visibility.Collapsed;
+            // Solo el último paso guarda en un alta; en edición el botón principal es Guardar y Siguiente pasa a ser secundario.
+            BtnSiguiente.Style = (Style)FindResource(edicion ? "Ghost" : "Primary");
+        }
+
+        // Para avanzar en un alta el paso actual tiene que estar completo; en edición se puede ir a cualquier paso.
+        private bool PasoCompleto(int n)
+        {
+            if (n == 1)
+            {
+                if (string.IsNullOrWhiteSpace(TxtCer.Text) || string.IsNullOrWhiteSpace(TxtKey.Text) || (_existente == null && string.IsNullOrEmpty(PwdFiel.Password)))
+                { MessageBox.Show(this, "Elige el archivo .cer, el archivo .key y escribe la contraseña de la e.firma.", "Falta información", MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
+                if (!string.IsNullOrEmpty(PwdFiel.Password) && !_firmaValida) ValidarFirma();
+                if (!string.IsNullOrEmpty(PwdFiel.Password) && !_firmaValida) return false;
+                if (string.IsNullOrWhiteSpace(TxtNombre.Text) || string.IsNullOrWhiteSpace(TxtRfc.Text))
+                { MessageBox.Show(this, "Escribe el nombre y el RFC de la empresa.", "Falta información", MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
+            }
+            if (n == 2 && string.IsNullOrWhiteSpace(TxtPlantilla.Text))
+            { MessageBox.Show(this, "El nombre del archivo no puede quedar vacío. Usa «Restaurar por defecto» si no sabes qué poner.", "Falta información", MessageBoxButton.OK, MessageBoxImage.Warning); TglArchivos.IsChecked = true; return false; }
+            return true;
+        }
+
+        private void IntentarIrA(int destino)
+        {
+            if (destino > _paso && _existente == null)
+                for (int k = _paso; k < destino; k++) if (!PasoCompleto(k)) { IrAPaso(k); return; }
+            IrAPaso(destino);
+        }
+
+        private void Paso_Click(object sender, RoutedEventArgs e) => IntentarIrA(int.Parse((string)((RadioButton)sender).Tag));
+        private void Siguiente_Click(object sender, RoutedEventArgs e) => IntentarIrA(Math.Min(3, _paso + 1));
+        private void Atras_Click(object sender, RoutedEventArgs e) => IrAPaso(Math.Max(1, _paso - 1));
+
+        private void Plegable_Changed(object sender, RoutedEventArgs e)
+        {
+            if (PanelArchivos == null || PanelCarpetasComercial == null) return;   // durante la carga
+            PanelArchivos.Visibility = TglArchivos.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+            PanelCarpetasComercial.Visibility = TglCarpetasComercial.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        // ---- Paso 1: validar la e.firma y llenar nombre y RFC ----
+
+        private void PwdFiel_LostFocus(object sender, RoutedEventArgs e) { if (!string.IsNullOrEmpty(PwdFiel.Password)) ValidarFirma(); }
+
+        private void MostrarFirma(string estilo, string texto)
+        {
+            BandaFirma.Style = (Style)FindResource(estilo);
+            LblFirmaEstado.Text = texto;
+            BandaFirma.Visibility = Visibility.Visible;
+        }
+
+        // Abre de verdad la e.firma (si hay contraseña) y muestra «e.firma válida · Nombre · RFC · vence dd/mm/aaaa» o el error.
+        private void ValidarFirma()
+        {
+            _firmaValida = false;
+            BandaFirma.Visibility = Visibility.Collapsed;
+            if (string.IsNullOrWhiteSpace(TxtCer.Text) || string.IsNullOrWhiteSpace(TxtKey.Text)) return;
+            bool conPassword = !string.IsNullOrEmpty(PwdFiel.Password);
+            if (!conPassword && _existente == null) return;
+            try
+            {
+                if (conPassword)
+                {
+                    // Prueba real de la e.firma: si la contraseña está mal, se sabe AHORA y no en la primera corrida automática sin nadie viendo.
+                    using (var cert = SatFirmaXml.CargarFiel(TxtCer.Text, TxtKey.Text, PwdFiel.Password, out var llave)) { llave.Dispose(); }
+                }
+                var info = FielInfo.LeerCer(TxtCer.Text);
+                if (info == null) { MostrarFirma("BandaCritica", "No se pudo leer el archivo .cer."); return; }
+                if (_existente == null)
+                {
+                    if (string.IsNullOrWhiteSpace(TxtNombre.Text) && !string.IsNullOrWhiteSpace(info.Nombre)) TxtNombre.Text = info.Nombre;
+                    if (string.IsNullOrWhiteSpace(TxtRfc.Text) && !string.IsNullOrWhiteSpace(info.Rfc)) TxtRfc.Text = info.Rfc;
+                }
+                string resumen = (conPassword ? "e.firma válida" : "e.firma guardada") + " · " + (string.IsNullOrWhiteSpace(info.Nombre) ? TxtNombre.Text : info.Nombre) + " · " + (info.Rfc ?? TxtRfc.Text) + " · vence " + info.Vence.ToString("dd/MM/yyyy");
+                if (info.Vence < DateTime.Now) { MostrarFirma("BandaCritica", "Esta e.firma venció el " + info.Vence.ToString("dd/MM/yyyy") + ". Con una e.firma vencida el SAT no entrega nada."); return; }
+                _firmaValida = true;
+                MostrarFirma((info.Vence - DateTime.Now).TotalDays <= 30 ? "BandaAviso" : "BandaOk", resumen);
+            }
+            catch (Exception ex) { MostrarFirma("BandaCritica", "No se pudo abrir la e.firma: " + ex.Message); }
         }
 
         // ---- Sistemas que usa la empresa ----
@@ -99,9 +198,6 @@ namespace BrosLMV.DescargasUI
             CardPremiumEmp.Visibility = ChkPerfilPremium.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
             CardComercialEmp.Visibility = ChkPerfilComercial.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
             CardContaEmp.Visibility = ChkPerfilConta.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
-            LblPerfilResumen.Text = ChkPerfilComercial.IsChecked != true && ChkPerfilConta.IsChecked != true && ChkPerfilPremium.IsChecked != true
-                ? "Esta empresa solo descarga y analiza los XML (sin integración)."
-                : "Se integrará con: " + string.Join(" + ", new[] { ChkPerfilComercial.IsChecked == true ? "Comercial Pro" : null, ChkPerfilPremium.IsChecked == true ? "Comercial Premium" : null, ChkPerfilConta.IsChecked == true ? "Contabilidad" : null }.Where(x => x != null)) + ".";
         }
 
         private PerfilEmpresa PerfilElegido() => new PerfilEmpresa { ComercialPro = ChkPerfilComercial.IsChecked == true, Contabilidad = ChkPerfilConta.IsChecked == true, ComercialPremium = ChkPerfilPremium.IsChecked == true };
@@ -123,8 +219,8 @@ namespace BrosLMV.DescargasUI
         {
             var cfg = LeerPremium((_existente?.RFC ?? TxtRfc.Text ?? "").Trim());
             if (cfg == null) { LblPremiumEstado.Text = "Elige primero la empresa de Premium."; return; }
-            LblPremiumEstado.Text = "Probando acceso...";
-            try { string error = await ComercialPremium.ProbarAccesoAsync(_conn, cfg); LblPremiumEstado.Text = error == null ? "Acceso correcto: se puede cargar al ADD de Premium." : error; }
+            LblPremiumEstado.Text = "Probando…";
+            try { string error = await ComercialPremium.ProbarAccesoAsync(_conn, cfg); LblPremiumEstado.Text = error == null ? "Conexión correcta: se puede cargar a Premium." : error; }
             catch (Exception ex) { LblPremiumEstado.Text = ex.Message; }
         }
 
@@ -140,8 +236,8 @@ namespace BrosLMV.DescargasUI
                 CmbPremium.ItemsSource = lista;
                 CmbPremium.SelectedItem = lista.FirstOrDefault(x => guardada != null && string.Equals(x.BaseDatos, guardada.BaseDatos, StringComparison.OrdinalIgnoreCase))
                                        ?? lista.FirstOrDefault(x => rfc.Length > 0 && string.Equals(x.Rfc, rfc, StringComparison.OrdinalIgnoreCase));
-                if (guardada != null) { TxtPremiumUsuario.Text = string.IsNullOrWhiteSpace(guardada.Usuario) ? "SUPERVISOR" : guardada.Usuario; ChkPremiumAuto.IsChecked = guardada.CargaAutomatica; if (guardada.ClaveCifrada != null && guardada.ClaveCifrada.Length > 0) PwdPremiumClave.Password = ComercialPremium.DescifrarClave(guardada); }
-                LblPremiumEstado.Text = lista.Count == 0 ? "No se encontraron empresas de Comercial Premium en este servidor SQL." : lista.Count + " empresa(s) de Premium encontrada(s)" + (CmbPremium.SelectedItem != null ? " · se propuso la de este RFC." : ".");
+                if (guardada != null) { TxtPremiumUsuario.Text = guardada.Usuario ?? ""; ChkPremiumAuto.IsChecked = guardada.CargaAutomatica; if (guardada.ClaveCifrada != null && guardada.ClaveCifrada.Length > 0) PwdPremiumClave.Password = ComercialPremium.DescifrarClave(guardada); }
+                LblPremiumEstado.Text = lista.Count == 0 ? "No se encontraron empresas de Comercial Premium en este equipo." : CmbPremium.SelectedItem != null ? "Se eligió la empresa con el mismo RFC." : "";
             }
             catch (Exception ex) { LblPremiumEstado.Text = "No se pudo leer la lista de Premium: " + ex.Message; }
         }
@@ -173,7 +269,7 @@ namespace BrosLMV.DescargasUI
                 if (_contaActual != null)
                     CmbContabilidad.SelectedItem = lista.FirstOrDefault(x => string.Equals(x.BaseDatos, _contaActual.BaseDatos, StringComparison.OrdinalIgnoreCase));
                 if (CmbContabilidad.SelectedItem == null) ProponerContabilidadPorRfc();
-                if (lista.Count == 0) EstadoConta("No se encontraron empresas de Contabilidad en este servidor SQL.", false);
+                if (lista.Count == 0) EstadoConta("No se encontraron empresas de Contabilidad en este equipo.", false);
             }
             catch (Exception ex) { EstadoConta("No se pudo leer la lista de empresas de Contabilidad: " + ex.Message, false); }
         }
@@ -183,14 +279,13 @@ namespace BrosLMV.DescargasUI
             string rfc = (_existente?.RFC ?? TxtRfc.Text ?? "").Trim();
             if (rfc.Length == 0 || !(CmbContabilidad.ItemsSource is System.Collections.Generic.List<EmpresaContabilidadInfo> lista)) return;
             var m = lista.FirstOrDefault(x => string.Equals(x.Rfc, rfc, StringComparison.OrdinalIgnoreCase));
-            if (m != null) { CmbContabilidad.SelectedItem = m; EstadoConta("Se propuso la empresa de Contabilidad con el mismo RFC (" + rfc + ").", true); }
+            if (m != null) { CmbContabilidad.SelectedItem = m; EstadoConta("Se eligió la empresa de Contabilidad con el mismo RFC (" + rfc + ").", true); }
         }
 
         private void EstadoConta(string texto, bool ok)
         {
             LblContaEstado.Text = texto;
-            LblContaEstado.Foreground = ok ? new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(21, 128, 61))
-                                           : new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(185, 28, 28));
+            LblContaEstado.Foreground = (System.Windows.Media.Brush)FindResource(ok ? "PincelOk" : "PincelCritico");
         }
 
         private void ActualizarListaContabilidad_Click(object sender, RoutedEventArgs e) => LlenarEmpresasContabilidad();
@@ -216,11 +311,11 @@ namespace BrosLMV.DescargasUI
             var emp = (EmpresaContabilidadInfo)CmbContabilidad.SelectedItem;
             if (rfc.Length > 0 && !string.Equals(emp.Rfc, rfc, StringComparison.OrdinalIgnoreCase))
             { EstadoConta("El RFC de esa empresa de Contabilidad (" + emp.Rfc + ") no es el de esta empresa (" + rfc + ").", false); return; }
-            EstadoConta("Probando acceso...", true); Cursor = System.Windows.Input.Cursors.Wait;
+            EstadoConta("Probando…", true); Cursor = System.Windows.Input.Cursors.Wait;
             try
             {
                 string error = await ContabilidadAdd.ProbarAccesoAsync(_conn, cfg);
-                if (error == null) EstadoConta("Acceso correcto. Listo para cargar a «" + emp.Nombre + "».", true); else EstadoConta(error, false);
+                if (error == null) EstadoConta("Conexión correcta. Listo para cargar a «" + emp.Nombre + "».", true); else EstadoConta(error, false);
             }
             catch (Exception ex) { EstadoConta(ex.Message, false); }
             finally { Cursor = System.Windows.Input.Cursors.Arrow; }
@@ -283,9 +378,38 @@ namespace BrosLMV.DescargasUI
             PanelComercialSqlAuth.Opacity = windowsAuth ? 0.4 : 1.0;
         }
 
+        private async void ProbarComercial_Click(object sender, RoutedEventArgs e)
+        {
+            string plana = ArmarConexionComercialPlana();
+            if (plana == null) { EstadoComercial("Escribe primero el servidor SQL.", false); return; }
+            EstadoComercial("Probando…", true); Cursor = System.Windows.Input.Cursors.Wait;
+            try
+            {
+                using (var c = new SqlConnection(plana + ";Connect Timeout=8"))
+                {
+                    await c.OpenAsync();
+                    EstadoComercial("Conexión correcta con " + c.DataSource + (string.IsNullOrWhiteSpace(c.Database) ? "" : " · " + c.Database) + ".", true);
+                }
+            }
+            catch (Exception ex) { EstadoComercial(ex.Message, false); }
+            finally { Cursor = System.Windows.Input.Cursors.Arrow; }
+        }
+
+        private void EstadoComercial(string texto, bool ok)
+        {
+            LblComercialEstado.Text = texto;
+            LblComercialEstado.Foreground = (System.Windows.Media.Brush)FindResource(ok ? "PincelOk" : "PincelCritico");
+        }
+
         // NULL = esta empresa no usa Comercial Pro (campo Servidor vacio). Regresa la cadena YA
         // cifrada (DPAPI + Base64) lista para guardar en Empresa.ComercialConexionSql.
         private string ArmarConexionComercialCifrada()
+        {
+            string plana = ArmarConexionComercialPlana();
+            return plana == null ? null : Convert.ToBase64String(DpapiHelper.Cifrar(plana));
+        }
+
+        private string ArmarConexionComercialPlana()
         {
             if (string.IsNullOrWhiteSpace(TxtComercialServidor.Text)) return null;
 
@@ -305,7 +429,7 @@ namespace BrosLMV.DescargasUI
                 csb.Password = PwdComercialContrasena.Password;
             }
 
-            return Convert.ToBase64String(DpapiHelper.Cifrar(csb.ConnectionString));
+            return csb.ConnectionString;
         }
 
         private void SeleccionarEstructura(string tag)
@@ -319,13 +443,13 @@ namespace BrosLMV.DescargasUI
         private void ExaminarCer_Click(object sender, RoutedEventArgs e)
         {
             var dlg = new OpenFileDialog { Filter = "Certificado (*.cer)|*.cer|Todos los archivos|*.*" };
-            if (dlg.ShowDialog() == true) TxtCer.Text = dlg.FileName;
+            if (dlg.ShowDialog() == true) { TxtCer.Text = dlg.FileName; ValidarFirma(); }
         }
 
         private void ExaminarKey_Click(object sender, RoutedEventArgs e)
         {
             var dlg = new OpenFileDialog { Filter = "Llave privada (*.key)|*.key|Todos los archivos|*.*" };
-            if (dlg.ShowDialog() == true) TxtKey.Text = dlg.FileName;
+            if (dlg.ShowDialog() == true) { TxtKey.Text = dlg.FileName; ValidarFirma(); }
         }
 
         private void ExaminarCarpeta_Click(object sender, RoutedEventArgs e)
@@ -349,7 +473,7 @@ namespace BrosLMV.DescargasUI
             if (dlg.ShowDialog() == true) TxtComercialEmitidos.Text = dlg.FolderName;
         }
 
-        private void BtnRestaurarPlantilla_Click(object sender, System.Windows.Input.MouseButtonEventArgs e)
+        private void BtnRestaurarPlantilla_Click(object sender, RoutedEventArgs e)
         {
             TxtPlantilla.Text = "{UUID}";
         }
@@ -364,43 +488,13 @@ namespace BrosLMV.DescargasUI
         {
             bool esEdicion = _existente != null;
 
-            if (string.IsNullOrWhiteSpace(TxtNombre.Text) || string.IsNullOrWhiteSpace(TxtRfc.Text) ||
-                string.IsNullOrWhiteSpace(TxtCer.Text) || string.IsNullOrWhiteSpace(TxtKey.Text) ||
-                (!esEdicion && string.IsNullOrEmpty(PwdFiel.Password)))
-            {
-                MessageBox.Show(this, "Completa todos los campos.", "Falta información", MessageBoxButton.OK, MessageBoxImage.Warning);
-                return;
-            }
-            if (string.IsNullOrWhiteSpace(TxtPlantilla.Text))
-            {
-                MessageBox.Show(this, "El nombre de archivo no puede quedar vacío -- usa \"Restaurar por defecto\" si no sabes qué poner.", "Falta información", MessageBoxButton.OK, MessageBoxImage.Warning);
-                return;
-            }
+            // Lo que falta se pide en el paso que corresponde.
+            if (!PasoCompleto(1)) { IrAPaso(1); return; }
+            if (!PasoCompleto(2)) { IrAPaso(2); return; }
 
-            // Solo se vuelve a validar la FIEL contra el SAT si de verdad cambio algo relevante
-            // (password nueva, o .cer/.key nuevos) -- reeditar solo la carpeta de guardado no
-            // deberia obligar a teclear la contraseña de nuevo.
+            // Solo se vuelve a validar la FIEL si de verdad cambió algo (contraseña nueva, o .cer/.key nuevos): reeditar solo la carpeta
+            // no debe obligar a teclear la contraseña de nuevo. PasoCompleto(1) ya la validó con la contraseña escrita.
             bool hayPasswordNueva = !string.IsNullOrEmpty(PwdFiel.Password);
-            if (!esEdicion || hayPasswordNueva)
-            {
-                string passwordParaProbar = hayPasswordNueva ? PwdFiel.Password : null;
-                if (passwordParaProbar != null)
-                {
-                    try
-                    {
-                        // Prueba real de la FIEL -- si la contraseña esta mal, se sabe AHORA, no en
-                        // la primera corrida automatica sin nadie viendo.
-                        SatFirmaXml.CargarFiel(TxtCer.Text, TxtKey.Text, passwordParaProbar, out var llave);
-                        llave.Dispose();
-                    }
-                    catch (Exception ex)
-                    {
-                        MessageBox.Show(this, "No se pudo cargar la FIEL con esos datos:\n\n" + ex.Message,
-                            "FIEL inválida", MessageBoxButton.OK, MessageBoxImage.Error);
-                        return;
-                    }
-                }
-            }
 
             string estructura = (string)((ComboBoxItem)CmbEstructura.SelectedItem).Tag;
             string carpetaXml = string.IsNullOrWhiteSpace(TxtCarpetaXml.Text) ? null : TxtCarpetaXml.Text.Trim();
@@ -413,7 +507,7 @@ namespace BrosLMV.DescargasUI
             bool teniaComercial = !string.IsNullOrEmpty(comercialRecibidos) || !string.IsNullOrEmpty(comercialEmitidos) || !string.IsNullOrEmpty(comercialConexion);
             bool teniaConta = CmbContabilidad.SelectedItem != null;
             bool teniaPremium = CmbPremium.SelectedItem != null;
-            string quitar = (!perfil.ComercialPremium && teniaPremium ? "• Comercial Premium (la empresa configurada)\n" : "") + (!perfil.ComercialPro && teniaComercial ? "• Comercial Pro (la conexión y las carpetas que tenías configuradas)\n" : "") + (!perfil.Contabilidad && teniaConta ? "• Contabilidad (la empresa y el usuario configurados)\n" : "");
+            string quitar = (!perfil.ComercialPremium && teniaPremium ? "• Comercial Premium (la empresa configurada)\n" : "") + (!perfil.ComercialPro && teniaComercial ? "• Comercial (la conexión y las carpetas que tenías configuradas)\n" : "") + (!perfil.Contabilidad && teniaConta ? "• Contabilidad (la empresa y el usuario configurados)\n" : "");
             if (quitar.Length > 0 && MessageBox.Show(this, "Vas a dejar de usar con esta empresa:\n\n" + quitar + "\nSe quita su configuración de BrosLMV Descargas. Lo que ya se cargó o importó en esos sistemas se queda ahí.\n\n¿Continuar?", "Quitar sistema", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK) return;
             if (!perfil.ComercialPro) { comercialRecibidos = null; comercialEmitidos = null; comercialConexion = null; }
 
@@ -421,7 +515,8 @@ namespace BrosLMV.DescargasUI
             string rfcGuardar = esEdicion ? _existente.RFC : TxtRfc.Text.Trim().ToUpperInvariant();
             if (ChkPerfilConta.IsChecked == true && CmbContabilidad.SelectedItem is EmpresaContabilidadInfo ec && !string.Equals(ec.Rfc, rfcGuardar, StringComparison.OrdinalIgnoreCase))
             {
-                MessageBox.Show(this, "La empresa de Contabilidad elegida tiene el RFC " + ec.Rfc + ", distinto al de esta empresa (" + rfcGuardar + ").\n\nElige la correcta o deja la lista sin elegir.",
+                IrAPaso(3);
+                MessageBox.Show(this, "La empresa de Contabilidad elegida tiene el RFC " + ec.Rfc + ", distinto al de esta empresa (" + rfcGuardar + ").\n\nElige la correcta o desmarca Contabilidad.",
                     "Contabilidad", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
@@ -457,7 +552,7 @@ namespace BrosLMV.DescargasUI
                 // (--auto-solicitar-todas corre 1 vez al dia). El resto del historico se sigue
                 // pidiendo solo, un mes a la vez, en las corridas automaticas de ahi en adelante.
                 BtnGuardar.IsEnabled = false;
-                BtnGuardar.Content = "Descargando...";
+                BtnGuardar.Content = "Descargando…";
                 try
                 {
                     var nuevaEmpresa = new EmpresaFila
@@ -470,17 +565,25 @@ namespace BrosLMV.DescargasUI
                         PasswordCifrada = passwordCifradaNueva,
                         AnioInicioDescargas = anioInicio
                     };
-                    int errores = await AutoSolicitador.SolicitarSiguienteTramoAsync(_conn, nuevaEmpresa);
-                    string mensaje = "Empresa guardada. Se disparó la descarga histórica desde " + anioInicio + " (Recibidos y Emitidos) -- continuará sola, un mes a la vez, en las corridas automáticas.";
-                    if (errores > 0) mensaje += "\n\nHubo " + errores + " error(es) al solicitar -- revisa la Bitácora. Se reintenta solo en la próxima corrida.";
+                    int errores = 0;
+                    string mensaje;
+                    if (!CandadoDescargas.Tomar(_conn, CandadoDescargas.Solicitud))
+                        mensaje = "Empresa guardada. " + CandadoDescargas.MensajeOcupado + " La descarga empezará sola en la próxima revisión.";
+                    else
+                    {
+                        try { errores = await AutoSolicitador.SolicitarSiguienteTramoAsync(_conn, nuevaEmpresa); }
+                        finally { CandadoDescargas.Liberar(_conn, CandadoDescargas.Solicitud); }
+                        mensaje = "Empresa guardada. Se pidió la descarga desde " + anioInicio + " (recibidos y emitidos); continuará sola, un mes a la vez.";
+                        if (errores > 0) mensaje += "\n\nHubo " + errores + " error(es) al pedirla; mira Ajustes > Actividad. Se reintenta sola.";
+                    }
                     MessageBox.Show(this, mensaje, "BrosLMV", MessageBoxButton.OK, errores > 0 ? MessageBoxImage.Warning : MessageBoxImage.Information);
                 }
                 catch (Exception exSolicitud)
                 {
                     // La empresa YA se guardo -- un fallo al solicitar no debe verse como que
                     // "no se guardo nada". Se reintenta sola en la proxima corrida automatica.
-                    MessageBox.Show(this, "La empresa se guardó, pero no se pudo iniciar la descarga automática ahora:\n\n" + exSolicitud.Message +
-                        "\n\nSe reintentará sola en la próxima corrida automática.", "BrosLMV", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    MessageBox.Show(this, "La empresa se guardó, pero no se pudo pedir la descarga ahora:\n\n" + exSolicitud.Message +
+                        "\n\nSe reintentará sola en la próxima revisión.", "BrosLMV", MessageBoxButton.OK, MessageBoxImage.Warning);
                 }
 
                 DialogResult = true;

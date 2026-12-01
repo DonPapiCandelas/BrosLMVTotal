@@ -1,9 +1,11 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
+  <Import Project="..\descargas\VersionDescargas.props" />
+
   <!--
-    Interfaz de escritorio de BrosLMV.Descargas. WPF nativo (mismo lenguaje visual que el
-    instalador: sidebar navy, tarjetas blancas redondeadas, azul #2D6FE0), NO WebView2: la
-    primera version (HTML embebido) se veia generica, se reemplazo por completo.
+    Interfaz de escritorio de BrosLMV.Descargas. WPF nativo (tema claro y plano; colores y medidas
+    en Estilos\Tokens.xaml), NO WebView2: la primera version (HTML embebido) se veia generica, se
+    reemplazo por completo.
     Enlaza los mismos .cs de ..\descargas\ (Sat, Datos, Cola) en vez de duplicarlos: mismo
     patron que runner\ usa para reusar el motor de BrosLMV sin bifurcarlo.
   -->
@@ -17,7 +19,7 @@
     <AssemblyName>BrosLMV.DescargasUI</AssemblyName>
     <RootNamespace>BrosLMV.DescargasUI</RootNamespace>
     <Nullable>disable</Nullable>
-    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
     <Deterministic>true</Deterministic>
     <ApplicationIcon>app.ico</ApplicationIcon>
     <NoWarn>CA1416</NoWarn>
@@ -64,7 +66,13 @@
     <EmbeddedResource Include="..\descargas\Cola\CargaAdd.ps1" Link="Cola\CargaAdd.ps1" />
     <Compile Include="..\descargas\Cola\AutoSolicitador.cs" Link="Cola\AutoSolicitador.cs" />
     <Compile Include="..\descargas\Cola\TokenSat.cs" Link="Cola\TokenSat.cs" />
+    <Compile Include="..\descargas\Cola\CandadoDescargas.cs" Link="Cola\CandadoDescargas.cs" />
+    <Compile Include="..\descargas\Cola\DesfaseSolicitud.cs" Link="Cola\DesfaseSolicitud.cs" />
+    <Compile Include="..\descargas\Cola\FrenoRechazos.cs" Link="Cola\FrenoRechazos.cs" />
+    <Compile Include="..\descargas\Cola\RecuperadorHuerfanos.cs" Link="Cola\RecuperadorHuerfanos.cs" />
     <Compile Include="..\descargas\Datos\ConfigServicio.cs" Link="Datos\ConfigServicio.cs" />
+    <Compile Include="..\descargas\Cola\InfoProducto.cs" Link="Cola\InfoProducto.cs" />
+    <Compile Include="..\descargas\Cola\Diagnostico.cs" Link="Cola\Diagnostico.cs" />
   </ItemGroup>
 
   <ItemGroup>

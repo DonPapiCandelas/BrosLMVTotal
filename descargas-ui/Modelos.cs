@@ -1,4 +1,4 @@
-﻿// BrosLMV - Botones personalizados para CONTPAQi Comercial PRO
+// BrosLMV - Botones personalizados para CONTPAQi Comercial PRO
 // Copyright (C) 2026 Cristofer Candelas Garcia
 //
 // This program is free software: you can redistribute it and/or modify
@@ -86,9 +86,15 @@ namespace BrosLMV.DescargasUI
             EstatusSat == "Terminada" ? "Terminada" :
             "Rechazada";
     }
-    public sealed class CfdiRow
+    public sealed class CfdiRow : System.ComponentModel.INotifyPropertyChanged
     {
-        public bool Seleccionado { get; set; }
+        private bool _seleccionado;
+        public event System.ComponentModel.PropertyChangedEventHandler PropertyChanged;
+        public bool Seleccionado
+        {
+            get => _seleccionado;
+            set { if (_seleccionado == value) return; _seleccionado = value; PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(nameof(Seleccionado))); }
+        }
         public string RutaArchivoXml { get; set; }
         public int CfdiID { get; set; }
         public string UUID { get; set; }
@@ -99,6 +105,8 @@ namespace BrosLMV.DescargasUI
         // Recibidos, o el cliente si se ve Emitidos. Ver MainWindow.CargarDetalle.
         public string Contraparte { get; set; }
         public string NombreContraparte { get; set; }
+        // Segunda linea de la columna: el RFC solo si arriba se ve un nombre (si no, se repetiria el RFC).
+        public string RfcDebajo => string.IsNullOrWhiteSpace(NombreContraparte) || NombreContraparte == Contraparte ? "" : Contraparte;
         public string TipoComprobante { get; set; }
         public string Serie { get; set; }
         public string Folio { get; set; }
@@ -118,7 +126,7 @@ namespace BrosLMV.DescargasUI
         public string ArchivadoTexto => Archivado ? "Sí" : "";
         public DateTime? FechaSincronizadoComercial { get; set; }
         public string SincronizadoComercialTexto => FechaSincronizadoComercial.HasValue
-            ? "Sincronizado (" + FechaSincronizadoComercial.Value.ToLocalTime().ToString("yyyy-MM-dd HH:mm") + ")"
-            : "Sin sincronizar";
+            ? "En Comercial (" + FechaSincronizadoComercial.Value.ToLocalTime().ToString("yyyy-MM-dd HH:mm") + ")"
+            : "Sin cargar";
     }
 }

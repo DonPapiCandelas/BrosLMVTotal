@@ -1,0 +1,131 @@
+<UserControl x:Class="BrosLMV.DescargasUI.Paginas.PaginaCargar"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ui="clr-namespace:BrosLMV.DescargasUI.Controles">
+  <ScrollViewer VerticalScrollBarVisibility="Auto">
+    <Grid Margin="32,26,32,26">
+      <Grid.RowDefinitions>
+        <RowDefinition Height="Auto"/>
+        <RowDefinition Height="Auto"/>
+        <RowDefinition Height="Auto"/>
+        <RowDefinition Height="Auto"/>
+        <RowDefinition Height="Auto"/>
+      </Grid.RowDefinitions>
+
+      <ui:EncabezadoPagina Grid.Row="0" Titulo="Cargar a CONTPAQi">
+        <Button x:Name="BtnComprobar" Style="{StaticResource Ghost}" ui:Ui.Glifo="&#xE72C;" Content="Comprobar ahora" Click="BtnComprobar_Click"
+                ToolTip="Lee de nuevo cada sistema para saber qué comprobantes ya están y cuáles faltan."/>
+      </ui:EncabezadoPagina>
+
+      <Grid Grid.Row="1" Margin="0,14,0,0">
+        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+        <TextBlock x:Name="LblVerificacion" Style="{StaticResource TextoSecundario}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
+        <CheckBox x:Name="ChkNomina" Grid.Column="1" Content="Incluir nómina" Margin="16,0,0,0" VerticalAlignment="Center" Checked="ChkNomina_Changed" Unchecked="ChkNomina_Changed"
+                  ToolTip="Los recibos de nómina suelen ser la mayoría de los XML y no se cargan uno por uno."/>
+      </Grid>
+
+      <!-- Una tarjeta por sistema configurado -->
+      <UniformGrid x:Name="Tarjetas" Grid.Row="2" Rows="1" Margin="0,16,-14,0"/>
+
+      <!-- Detalle -->
+      <Grid Grid.Row="3" Margin="0,26,0,0">
+        <StackPanel Orientation="Horizontal">
+          <RadioButton x:Name="TabMes" Content="Por mes" GroupName="TabsCargar" Style="{StaticResource Pestana}" IsChecked="True" Checked="Tab_Checked"/>
+          <RadioButton x:Name="TabSinDoc" Content="Sin documento" GroupName="TabsCargar" Style="{StaticResource Pestana}" Checked="Tab_Checked" Visibility="Collapsed"
+                       ToolTip="Comprobantes de Comercial sin documento y documentos con un total distinto al del comprobante."/>
+          <RadioButton x:Name="TabCancel" Content="Cancelaciones" GroupName="TabsCargar" Style="{StaticResource Pestana}" Checked="Tab_Checked" Visibility="Collapsed"
+                       ToolTip="Comprobantes que el SAT canceló y que ya tenían un documento en Comercial."/>
+          <RadioButton x:Name="TabRechazados" Content="Rechazados por el ADD" GroupName="TabsCargar" Style="{StaticResource Pestana}" Checked="Tab_Checked" Visibility="Collapsed"/>
+        </StackPanel>
+        <Border Height="1" Background="{StaticResource PincelBorde}" VerticalAlignment="Bottom"/>
+      </Grid>
+
+      <Grid Grid.Row="4" Margin="0,16,0,0">
+        <!-- Por mes y detalle de comprobantes -->
+        <StackPanel x:Name="VistaMes">
+          <ToggleButton x:Name="TglMas" Style="{StaticResource Plegable}" Content="Más columnas" HorizontalAlignment="Right" Margin="0,0,0,8" Checked="Mas_Changed" Unchecked="Mas_Changed"/>
+          <Border Style="{StaticResource Tarjeta}" Padding="0" Height="230">
+            <Grid>
+              <DataGrid x:Name="GridMapa" IsReadOnly="True" SelectionMode="Single" SelectionChanged="GridMapa_SelectionChanged">
+                <DataGrid.Columns>
+                  <DataGridTextColumn Header="Mes" Binding="{Binding MesTexto}" Width="90" ElementStyle="{StaticResource CeldaTexto}"/>
+                  <DataGridTextColumn Header="Tipo" Binding="{Binding Tipo}" Width="95" ElementStyle="{StaticResource CeldaTexto}"/>
+                  <DataGridTextColumn Header="SAT" Binding="{Binding Sat}" Width="80" ElementStyle="{StaticResource CeldaNumero}"/>
+                  <DataGridTextColumn Header="Tus XML" Binding="{Binding Descargados}" Width="90" ElementStyle="{StaticResource CeldaNumero}"/>
+                  <DataGridTemplateColumn Header="Solo en el ADD" Width="125">
+                    <DataGridTemplateColumn.CellTemplate><DataTemplate><Border HorizontalAlignment="Left" Style="{Binding EstiloSoloAdd}"><TextBlock Text="{Binding SoloAdd}"/></Border></DataTemplate></DataGridTemplateColumn.CellTemplate>
+                  </DataGridTemplateColumn>
+                  <DataGridTextColumn Header="Comercial" Binding="{Binding Comercial}" Width="105" ElementStyle="{StaticResource CeldaNumero}"/>
+                  <DataGridTextColumn Header="Premium" Binding="{Binding Premium}" Width="95" ElementStyle="{StaticResource CeldaNumero}"/>
+                  <DataGridTextColumn Header="ADD" Binding="{Binding Add}" Width="80" ElementStyle="{StaticResource CeldaNumero}"/>
+                  <DataGridTextColumn Header="Con póliza" Binding="{Binding Poliza}" Width="105" ElementStyle="{StaticResource CeldaNumero}"/>
+                  <DataGridTemplateColumn Header="Faltan en el ADD" Width="140">
+                    <DataGridTemplateColumn.CellTemplate><DataTemplate><Border HorizontalAlignment="Left" Style="{Binding EstiloFaltaAdd}"><TextBlock Text="{Binding FaltaAdd}"/></Border></DataTemplate></DataGridTemplateColumn.CellTemplate>
+                  </DataGridTemplateColumn>
+                  <DataGridTemplateColumn Header="Faltan en Comercial" Width="170">
+                    <DataGridTemplateColumn.CellTemplate><DataTemplate><Border HorizontalAlignment="Left" Style="{Binding EstiloFaltaComercial}"><TextBlock Text="{Binding FaltaComercial}"/></Border></DataTemplate></DataGridTemplateColumn.CellTemplate>
+                  </DataGridTemplateColumn>
+                  <DataGridTemplateColumn Header="Sin póliza" Width="*">
+                    <DataGridTemplateColumn.CellTemplate><DataTemplate><Border HorizontalAlignment="Left" Style="{Binding EstiloSinPoliza}"><TextBlock Text="{Binding SinPoliza}"/></Border></DataTemplate></DataGridTemplateColumn.CellTemplate>
+                  </DataGridTemplateColumn>
+                </DataGrid.Columns>
+              </DataGrid>
+              <ui:EstadoVacio x:Name="Vacio" Visibility="Collapsed" Glifo="&#xE71D;" Titulo="Todavía no hay comprobantes" Texto="Cuando descargues XML del SAT, aquí verás dónde está cada uno."/>
+            </Grid>
+          </Border>
+
+          <Grid Margin="0,14,0,8">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <ComboBox x:Name="CmbMostrar" Width="230" SelectionChanged="Filtro_Changed" VerticalAlignment="Center"/>
+            <TextBlock x:Name="LblAlcance" Grid.Column="1" Style="{StaticResource TextoSecundario}" VerticalAlignment="Center" Margin="16,0,0,0" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
+            <Button Grid.Column="2" Style="{StaticResource Ghost}" ui:Ui.Glifo="&#xE74E;" Content="Exportar a Excel" Click="BtnExportar_Click"/>
+          </Grid>
+
+          <Border Style="{StaticResource Tarjeta}" Padding="0" Height="330">
+            <DataGrid x:Name="GridDetalle" IsReadOnly="True" MouseDoubleClick="GridDetalle_MouseDoubleClick">
+              <DataGrid.Columns>
+                <DataGridTextColumn Header="Fecha" Binding="{Binding FechaTexto}" Width="95" ElementStyle="{StaticResource CeldaTexto}"/>
+                <DataGridTextColumn Header="" Binding="{Binding Direccion}" Width="80" ElementStyle="{StaticResource CeldaAtenuada}"/>
+                <DataGridTextColumn Header="Tipo" Binding="{Binding TipoComprobante}" Width="50" ElementStyle="{StaticResource CeldaAtenuada}"/>
+                <DataGridTextColumn Header="Emisor o receptor" Binding="{Binding Contraparte}" Width="*" ElementStyle="{StaticResource CeldaTexto}"/>
+                <DataGridTextColumn Header="Folio" Binding="{Binding SerieFolio}" Width="90" ElementStyle="{StaticResource CeldaAtenuada}"/>
+                <DataGridTextColumn Header="Total" Binding="{Binding Total, StringFormat=N2}" Width="110" ElementStyle="{StaticResource CeldaNumero}"/>
+                <DataGridTextColumn Header="SAT" Binding="{Binding Estatus}" Width="90" ElementStyle="{StaticResource CeldaAtenuada}"/>
+                <DataGridTextColumn Header="XML" Binding="{Binding Disco}" Width="100" ElementStyle="{StaticResource CeldaAtenuada}"/>
+                <DataGridTextColumn Header="Comercial" Binding="{Binding Comercial}" Width="110" ElementStyle="{StaticResource CeldaAtenuada}"/>
+                <DataGridTextColumn Header="Premium" Binding="{Binding Premium}" Width="100" ElementStyle="{StaticResource CeldaAtenuada}"/>
+                <DataGridTextColumn Header="ADD" Binding="{Binding Add}" Width="80" ElementStyle="{StaticResource CeldaAtenuada}"/>
+                <DataGridTextColumn Header="Pólizas" Binding="{Binding Polizas}" Width="80" ElementStyle="{StaticResource CeldaNumero}"/>
+              </DataGrid.Columns>
+            </DataGrid>
+          </Border>
+        </StackPanel>
+
+        <ContentControl x:Name="VistaSinDoc" Visibility="Collapsed" IsTabStop="False"/>
+        <ContentControl x:Name="VistaCancel" Visibility="Collapsed" IsTabStop="False"/>
+
+        <!-- Rechazados por el ADD -->
+        <StackPanel x:Name="VistaRechazados" Visibility="Collapsed">
+          <TextBlock Text="CONTPAQi no aceptó estos archivos y no da un motivo más detallado. Se vuelven a intentar si el archivo cambia o una vez al día."
+                     Style="{StaticResource TextoSecundario}" Margin="0,0,0,10"/>
+          <Border Style="{StaticResource Tarjeta}" Padding="0" MaxHeight="420">
+            <Grid>
+              <DataGrid x:Name="GridRechazados" IsReadOnly="True" MouseDoubleClick="GridRechazados_MouseDoubleClick">
+                <DataGrid.Columns>
+                  <DataGridTextColumn Header="Fecha" Binding="{Binding FechaTexto}" Width="100" ElementStyle="{StaticResource CeldaTexto}"/>
+                  <DataGridTextColumn Header="Tipo" Binding="{Binding Tipo}" Width="90" ElementStyle="{StaticResource CeldaAtenuada}"/>
+                  <DataGridTextColumn Header="Emisor o receptor" Binding="{Binding Contraparte}" Width="*" ElementStyle="{StaticResource CeldaTexto}"/>
+                  <DataGridTextColumn Header="Total" Binding="{Binding TotalTexto}" Width="130" ElementStyle="{StaticResource CeldaNumero}"/>
+                  <DataGridTextColumn Header="Intentos" Binding="{Binding Intentos}" Width="90" ElementStyle="{StaticResource CeldaNumero}"/>
+                  <DataGridTextColumn Header="Último intento" Binding="{Binding UltimoTexto}" Width="150" ElementStyle="{StaticResource CeldaAtenuada}"/>
+                  <DataGridTextColumn Header="UUID" Binding="{Binding UuidTexto}" Width="300" ElementStyle="{StaticResource CeldaAtenuadaMono}"/>
+                </DataGrid.Columns>
+              </DataGrid>
+              <ui:EstadoVacio x:Name="VacioRechazados" Visibility="Collapsed" Glifo="&#xE73E;" Titulo="Nada rechazado" Texto="CONTPAQi aceptó todos los archivos que se le cargaron."/>
+            </Grid>
+          </Border>
+        </StackPanel>
+      </Grid>
+    </Grid>
+  </ScrollViewer>
+</UserControl>

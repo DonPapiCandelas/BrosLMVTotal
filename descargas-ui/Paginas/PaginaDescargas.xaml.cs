@@ -14,55 +14,208 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-// PaginaDescargas.xaml.cs -- solicitudes de descarga al SAT de la empresa activa: nueva descarga, revision de pendientes, sincronizacion
-// con Comercial y carga manual de XML/ZIP (boton o arrastrar y soltar). La FIEL se descifra (DPAPI) solo en memoria, al usarla.
+// PaginaDescargas.xaml.cs -- «Descargas del SAT»: un año con sus 12 meses (verde = completo contra el reporte del SAT, ámbar = faltan XML,
+// gris = sin datos o futuro), el detalle del mes elegido (lo que antes eran Cobertura y Conciliación), lo que se hace para recuperar lo que
+// falta y el historial de solicitudes plegado. Pedir al SAT y cargar archivos se hacen con Acciones (un solo camino, el mismo de Inicio).
 
 using System;
 using System.Collections.Generic;
-using System.IO;
+using System.Globalization;
 using System.Linq;
-using System.Security.Cryptography;
-using System.Security.Cryptography.X509Certificates;
-using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media;
 using BrosLMV.Descargas.Cola;
 using BrosLMV.Descargas.Datos;
-using BrosLMV.Descargas.Sat;
 
 namespace BrosLMV.DescargasUI.Paginas
 {
     public partial class PaginaDescargas : UserControl
     {
         private readonly Sesion _s;
-        private bool _ocupado;
+        private static readonly CultureInfo Es = new CultureInfo("es-MX");
         private List<SolicitudRow> _solicitudes = new List<SolicitudRow>();
+        private List<ConciliacionFila> _conciliacion = new List<ConciliacionFila>();
+        private readonly Dictionary<string, List<(DateTime Desde, DateTime Hasta)>> _huecos = new Dictionary<string, List<(DateTime, DateTime)>>();
+        private Dictionary<(int, int), int> _faltantesPorMes = new Dictionary<(int, int), int>();
+        private int _anio = DateTime.Today.Year;
+        private int _anioMin = DateTime.Today.Year;
+        private int _mesElegido;   // 0 = ninguno
 
         public PaginaDescargas(Sesion sesion)
         {
             InitializeComponent();
             _s = sesion;
-            Loaded += (s, e) => CargarDetalle();
+            Loaded += (s, e) => Recargar();
         }
 
         private Window Ventana => Window.GetWindow(this);
+        private Brush P(string clave) => (Brush)FindResource(clave);
 
-        private void Aviso(string texto, string titulo = "BrosLMV Descargas", MessageBoxImage icono = MessageBoxImage.Information) =>
-            MessageBox.Show(Ventana, texto, titulo, MessageBoxButton.OK, icono);
-
-        // ---- Resumen y cola ----
-
-        // Los botones de un sistema solo aparecen si la empresa lo usa.
-        private void AplicarPerfil()
+        // Un solo refresco al entrar y después de cada acción.
+        private void Recargar()
         {
-            BtnSincronizarComercial.Visibility = _s.Perfil.ComercialPro ? Visibility.Visible : Visibility.Collapsed;
-            BtnCargarContabilidad.Visibility = BtnConfigurarContabilidad.Visibility = _s.Perfil.Contabilidad ? Visibility.Visible : Visibility.Collapsed;
+            Cursor = System.Windows.Input.Cursors.Wait;
+            try
+            {
+                var emp = _s.DatosEmpresa();
+                if (emp == null) return;
+                _conciliacion = Conciliacion.Calcular(_s.Conn, emp.RFC);
+                _faltantesPorMes = Conciliacion.FaltantesPorMes(_conciliacion).ToDictionary(x => (x.Anio, x.Mes), x => x.Faltan);
+                int hoy = DateTime.Today.Year;
+                _anioMin = Math.Min(hoy, Math.Min(emp.AnioInicioDescargas ?? hoy, _conciliacion.Count > 0 ? _conciliacion.Min(f => f.Anio) : hoy));
+                if (_anio < _anioMin) _anio = _anioMin;
+                CalcularHuecos(emp);
+                PintarMeses();
+                PintarFaltantes(emp);
+                CargarSolicitudes(emp);
+                if (_mesElegido > 0) PintarDetalleMes();
+            }
+            finally { Cursor = System.Windows.Input.Cursors.Arrow; }
         }
 
-        private void CargarDetalle()
+        private void CalcularHuecos(EmpresaFila emp)
         {
-            AplicarPerfil();
-            var emp = _s.Empresa;
+            _huecos.Clear();
+            var hoy = DateTime.Today;
+            var hasta = DateTime.Now.Hour >= 15 ? hoy : hoy.AddDays(-1);   // como en Salud: hasta las 15:00 el día en curso no se exige
+            foreach (var tipo in new[] { "Recibidos", "Emitidos" })
+                _huecos[tipo] = Huecos.Todos(BrosSatDb.ObtenerRangosCubiertos(_s.Conn, emp.RFC, "CFDI", tipo), new DateTime(_anioMin, 1, 1), hasta);
+        }
+
+        // ---- Los 12 meses ----
+
+        private void PintarMeses()
+        {
+            LblAnio.Text = _anio.ToString();
+            BtnAnioSiguiente.IsEnabled = _anio < DateTime.Today.Year;
+            FilaMeses.Children.Clear();
+            for (int m = 1; m <= 12; m++)
+            {
+                int mes = m;
+                var filas = _conciliacion.Where(f => f.Anio == _anio && f.Mes == mes).ToList();
+                int faltan = _faltantesPorMes.TryGetValue((_anio, mes), out var fm) ? fm : 0;
+                bool futuro = new DateTime(_anio, mes, 1) > DateTime.Today;
+                bool hayReporte = filas.Any(f => f.HayMetadata);
+                int descargados = filas.Sum(f => f.Descargados);
+
+                string fondo, borde, texto, estado; string numero = null; string glifo = null;
+                if (futuro) { fondo = "PincelSuperficie2"; borde = "PincelBorde"; texto = "PincelTextoDeshabilitado"; estado = "Aún no transcurre"; }
+                else if (!hayReporte) { fondo = "PincelSuperficie2"; borde = "PincelBorde"; texto = "PincelTexto3"; estado = descargados > 0 ? "Sin reporte del SAT para comparar · " + descargados.ToString("N0", Es) + " XML descargados" : "Sin datos"; }
+                else if (faltan > 0) { fondo = "PincelAvisoFondo"; borde = "PincelAvisoBorde"; texto = "PincelAviso"; numero = faltan.ToString("N0", Es); estado = "Faltan " + faltan.ToString("N0", Es) + " XML"; }
+                else { fondo = "PincelOkFondo"; borde = "PincelOkBorde"; texto = "PincelOk"; glifo = ""; estado = "Completo"; }
+
+                var contenido = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+                string abreviado = Es.DateTimeFormat.GetAbbreviatedMonthName(mes).Replace(".", "");
+                contenido.Children.Add(new TextBlock { Text = char.ToUpper(abreviado[0]) + abreviado.Substring(1), FontWeight = FontWeights.SemiBold, Foreground = P(texto), HorizontalAlignment = HorizontalAlignment.Center });
+                if (numero != null) contenido.Children.Add(new TextBlock { Text = numero, FontSize = 16, FontWeight = FontWeights.SemiBold, Foreground = P(texto), HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 4, 0, 0) });
+                else if (glifo != null) contenido.Children.Add(new TextBlock { Text = glifo, FontFamily = (FontFamily)FindResource("FuenteIconos"), FontSize = 14, Foreground = P(texto), HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 6, 0, 0) });
+
+                bool elegido = _mesElegido == mes;
+                var celda = new Border
+                {
+                    Child = contenido, Height = 66, Margin = new Thickness(3), CornerRadius = (CornerRadius)FindResource("RadioControl"), Cursor = System.Windows.Input.Cursors.Hand,
+                    Background = P(fondo), BorderBrush = P(elegido ? "PincelAcento" : borde), BorderThickness = new Thickness(elegido ? 2 : 1),
+                    ToolTip = char.ToUpper(Es.DateTimeFormat.GetMonthName(mes)[0]) + Es.DateTimeFormat.GetMonthName(mes).Substring(1) + " " + _anio + " · " + estado
+                };
+                celda.MouseLeftButtonUp += (s, e) => { _mesElegido = mes; GridFaltantes.Visibility = Visibility.Collapsed; PintarMeses(); PintarDetalleMes(); };
+                FilaMeses.Children.Add(celda);
+            }
+        }
+
+        private void BtnAnioAnterior_Click(object sender, RoutedEventArgs e) { if (_anio > _anioMin) { _anio--; _mesElegido = 0; DetalleMes.Visibility = Visibility.Collapsed; PintarMeses(); } }
+        private void BtnAnioSiguiente_Click(object sender, RoutedEventArgs e) { if (_anio < DateTime.Today.Year) { _anio++; _mesElegido = 0; DetalleMes.Visibility = Visibility.Collapsed; PintarMeses(); } }
+
+        private void BtnCsv_Click(object sender, RoutedEventArgs e)
+        {
+            if (_conciliacion.Count == 0) { Acciones.Aviso(Ventana, "Todavía no hay nada que exportar."); return; }
+            var dlg = new Microsoft.Win32.SaveFileDialog { Filter = "CSV (*.csv)|*.csv", FileName = "conciliacion_" + _s.Empresa.RFC + "_" + DateTime.Today.ToString("yyyyMMdd") + ".csv" };
+            if (dlg.ShowDialog(Ventana) != true) return;
+            System.IO.File.WriteAllText(dlg.FileName, Conciliacion.ACsv(_conciliacion), new System.Text.UTF8Encoding(true));
+            Acciones.Aviso(Ventana, "Archivo guardado:\n" + dlg.FileName);
+        }
+
+        // ---- Detalle del mes ----
+
+        private (int cubiertos, int total) DiasCubiertos(string tipo, int anio, int mes)
+        {
+            var ini = new DateTime(anio, mes, 1);
+            var fin = ini.AddMonths(1).AddDays(-1);
+            var hoy = DateTime.Today;
+            var hasta = DateTime.Now.Hour >= 15 ? hoy : hoy.AddDays(-1);
+            if (ini > hasta) return (0, 0);
+            var tope = fin < hasta ? fin : hasta;
+            int total = (int)(tope - ini).TotalDays + 1, sin = 0;
+            if (_huecos.TryGetValue(tipo, out var huecos))
+                foreach (var h in huecos)
+                {
+                    var a = h.Desde.Date > ini ? h.Desde.Date : ini;
+                    var b = h.Hasta.Date < tope ? h.Hasta.Date : tope;
+                    if (a <= b) sin += (int)(b - a).TotalDays + 1;
+                }
+            return (Math.Max(0, total - sin), total);
+        }
+
+        private void PintarDetalleMes()
+        {
+            if (_mesElegido == 0) { DetalleMes.Visibility = Visibility.Collapsed; return; }
+            DetalleMes.Visibility = Visibility.Visible;
+            string nombre = Es.DateTimeFormat.GetMonthName(_mesElegido);
+            LblMesTitulo.Text = char.ToUpper(nombre[0]) + nombre.Substring(1) + " " + _anio;
+            var filas = _conciliacion.Where(f => f.Anio == _anio && f.Mes == _mesElegido).OrderBy(f => f.Tipo).ToList();
+            GridConciliacion.ItemsSource = filas;
+            GridConciliacion.Visibility = filas.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+            var partes = new List<string>();
+            foreach (var tipo in new[] { "Recibidos", "Emitidos" })
+            {
+                var (cub, tot) = DiasCubiertos(tipo, _anio, _mesElegido);
+                if (tot > 0) partes.Add(tipo + ": " + cub + " de " + tot + " días cubiertos por solicitudes");
+            }
+            LblMesDetalle.Text = filas.Count == 0 && partes.Count == 0 ? "Todavía no hay datos de este mes." : string.Join("  ·  ", partes);
+            BtnVerCuales.Visibility = filas.Sum(f => f.Faltan) > 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        private void BtnVerCuales_Click(object sender, RoutedEventArgs e)
+        {
+            if (GridFaltantes.Visibility == Visibility.Visible) { GridFaltantes.Visibility = Visibility.Collapsed; BtnVerCuales.Content = "Ver cuáles faltan"; return; }
+            GridFaltantes.ItemsSource = ConsultasUi.ObtenerFaltantes(_s.Conn, _s.Empresa.RFC, _anio, _mesElegido);
+            GridFaltantes.Visibility = Visibility.Visible;
+            BtnVerCuales.Content = "Ocultar la lista";
+        }
+
+        private void BtnCerrarMes_Click(object sender, RoutedEventArgs e) { _mesElegido = 0; DetalleMes.Visibility = Visibility.Collapsed; PintarMeses(); }
+
+        // ---- Lo que se hace para conseguir los faltantes ----
+
+        private void PintarFaltantes(EmpresaFila emp)
+        {
+            var c = Completitud.Calcular(_s.Conn, emp.RFC);
+            if (!c.HayReporte)
+            {
+                FranjaFaltantes.Style = (Style)FindResource("BandaNeutra");
+                LblFaltantes.Text = "Aún no hay reporte del SAT. Se pide solo y, en cuanto llegue, se compara contra tus XML.";
+                return;
+            }
+            if (c.Faltan == 0)
+            {
+                FranjaFaltantes.Style = (Style)FindResource("BandaOk");
+                LblFaltantes.Text = "No hay XML por recuperar: lo que el SAT reporta como vigente ya está descargado.";
+                return;
+            }
+            FranjaFaltantes.Style = (Style)FindResource("BandaAviso");
+            int enCurso = ConsultasUi.SolicitudesDeFaltantesEnCurso(_s.Conn, emp.RFC);
+            string meses = string.Join(", ", c.Meses.Take(4).Select(m => Es.DateTimeFormat.GetMonthName(m.Mes) + " " + m.Anio + " (" + m.Faltan + ")")) + (c.Meses.Count > 4 ? " y " + (c.Meses.Count - 4) + " más" : "");
+            string ultima = c.UltimaPeticionFaltantes.HasValue ? " Última petición hace " + Hace(DateTime.UtcNow - c.UltimaPeticionFaltantes.Value) + "." : " Se piden solos en la siguiente revisión.";
+            LblFaltantes.Text = "Recuperando " + c.Faltan.ToString("N0", Es) + " XML que faltan: " + meses + "." + (enCurso > 0 ? " El SAT está preparando " + enCurso + (enCurso == 1 ? " solicitud." : " solicitudes.") : "") + ultima;
+        }
+
+        private static string Hace(TimeSpan t) =>
+            t.TotalMinutes < 1 ? "un momento" : t.TotalMinutes < 60 ? (int)t.TotalMinutes + " min" : t.TotalHours < 48 ? (int)t.TotalHours + " h" : (int)t.TotalDays + " días";
+
+        // ---- Solicitudes ----
+
+        private void CargarSolicitudes(EmpresaFila emp)
+        {
             _solicitudes = BrosSatDb.ObtenerSolicitudesRecientes(_s.Conn, emp.RFC).Select(x => new SolicitudRow
             {
                 IdSolicitud = x.IdSolicitud, Tipo = x.Tipo, TipoSolicitud = x.TipoSolicitud,
@@ -72,34 +225,28 @@ namespace BrosLMV.DescargasUI.Paginas
             }).ToList();
 
             int pendientes = _solicitudes.Count(s => s.EstatusCategoria == "Pendiente");
-            int terminadas = _solicitudes.Count(s => s.EstatusCategoria == "Terminada");
+            int terminadasHoy = ConsultasUi.TerminadasHoy(_s.Conn, emp.RFC);
             int errores = _solicitudes.Count(s => s.EstatusCategoria == "Rechazada");
-            CardPendientes.Text = pendientes.ToString("N0");
-            CardTerminadas.Text = terminadas.ToString("N0");
-            CardErrores.Text = errores.ToString("N0");
-            PastillaErrores.Style = (Style)FindResource(errores > 0 ? "PastillaCritica" : "PastillaNeutra");
-
-            var cobertura = BrosSatDb.ObtenerCoberturaDescargas(_s.Conn, emp.RFC);
-            string ultimoXml = cobertura.UltimoXml.HasValue ? cobertura.UltimoXml.Value.ToLocalTime().ToString("dd/MM HH:mm") : "ninguno";
-            LblActividad.Text = errores > 0
-                ? errores + (errores == 1 ? " solicitud con incidencia." : " solicitudes con incidencia.") + " Último XML: " + ultimoXml + "."
-                : "Último XML descargado: " + ultimoXml + ".";
+            LblSolicitudes.Text = "Solicitudes en curso: " + pendientes + " · terminadas hoy: " + terminadasHoy + (errores > 0 ? " · con error: " + errores : "") + " ·";
             AplicarFiltro();
         }
 
-        // La vista abre en "En proceso": no se mezclan tareas activas con un archivo historico. Las filas "Reemplazada" se ocultan desde SQL.
+        private void BtnHistorial_Click(object sender, RoutedEventArgs e)
+        {
+            bool abrir = PanelHistorial.Visibility != Visibility.Visible;
+            PanelHistorial.Visibility = abrir ? Visibility.Visible : Visibility.Collapsed;
+            BtnHistorial.Content = abrir ? "ocultar historial" : "ver historial";
+        }
+
+        // La vista abre en "En proceso": no se mezclan tareas activas con un archivo histórico. Las filas "Reemplazada" se ocultan desde SQL.
         private void AplicarFiltro()
         {
             string categoria = TabSolicitudesPendientes.IsChecked == true ? "Pendiente" : TabSolicitudesTerminadas.IsChecked == true ? "Terminada" : "Rechazada";
             var filas = _solicitudes.Where(s => s.EstatusCategoria == categoria).ToList();
             GridSolicitudes.ItemsSource = filas;
-            Vacio.Visibility = filas.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-            if (filas.Count == 0)
-            {
-                if (categoria == "Pendiente") { VacioIcono.Text = ""; VacioTitulo.Text = "Nada en espera"; VacioTexto.Text = "No hay solicitudes pendientes. Usa «Nueva descarga» para pedir CFDI al SAT."; }
-                else if (categoria == "Terminada") { VacioIcono.Text = ""; VacioTitulo.Text = "Sin descargas terminadas"; VacioTexto.Text = "Aquí aparecerán las solicitudes que el SAT ya entregó."; }
-                else { VacioIcono.Text = ""; VacioTitulo.Text = "Sin incidencias"; VacioTexto.Text = "Ninguna solicitud fue rechazada ni terminó con error."; }
-            }
+            VacioSolicitudes.Visibility = filas.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            GridSolicitudes.Visibility = filas.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+            VacioSolicitudes.Text = categoria == "Pendiente" ? "No hay solicitudes en espera." : categoria == "Terminada" ? "Aquí aparecerán las solicitudes que el SAT ya entregó." : "Ninguna solicitud fue rechazada ni terminó con error.";
         }
 
         private void FiltroSolicitud_Changed(object sender, RoutedEventArgs e) { if (IsLoaded) AplicarFiltro(); }
@@ -108,158 +255,23 @@ namespace BrosLMV.DescargasUI.Paginas
         {
             var r = MessageBox.Show(Ventana,
                 "Se ocultarán de esta vista las solicitudes terminadas o con error de más de 30 días, y todas las marcadas como reemplazadas.\n\n" +
-                "No se borra ningún XML, metadata ni dato de auditoría. Las solicitudes que siguen trabajando nunca se ocultan.",
+                "No se borra ningún XML ni dato de auditoría. Las solicitudes que siguen trabajando nunca se ocultan.",
                 "Limpiar historial", MessageBoxButton.OKCancel, MessageBoxImage.Question);
             if (r != MessageBoxResult.OK) return;
             int ocultadas = BrosSatDb.OcultarSolicitudesHistoricas(_s.Conn, _s.Empresa.RFC);
-            CargarDetalle();
-            Aviso(ocultadas == 0 ? "No había solicitudes históricas para ocultar." : ocultadas + " solicitudes históricas ya no aparecen en la vista diaria.", "Historial limpio");
+            Recargar();
+            Acciones.Aviso(Ventana, ocultadas == 0 ? "No había solicitudes antiguas para ocultar." : ocultadas + " solicitudes antiguas ya no aparecen en la vista.", "Historial limpio");
         }
 
-        // ---- Acciones contra el SAT ----
+        // ---- Acciones (el mismo camino que en Inicio) ----
 
-        private (X509Certificate2 cert, RSA llave) CargarFiel(EmpresaRow empresa)
-        {
-            string password = DpapiHelper.Descifrar(empresa.PasswordCifrada);
-            var cert = SatFirmaXml.CargarFiel(empresa.RutaCer, empresa.RutaKey, password, out var llave);
-            return (cert, llave);
-        }
-
-        private async void BtnRevisarPendientes_Click(object sender, RoutedEventArgs e)
-        {
-            var emp = _s.Empresa;
-            await EjecutarConBloqueo(async () =>
-            {
-                var (cert, llave) = CargarFiel(emp);
-                using (llave)
-                    await SolicitudWorker.EjecutarPasadaAsync(_s.Conn, cert, llave, emp.CarpetaXml, emp.EstructuraCarpetas, emp.PlantillaNombreArchivo, emp.RFC,
-                        emp.ComercialCarpetaXmlRecibidos, emp.ComercialCarpetaXmlEmitidos, emp.ComercialConexionSql);
-                await ContabilidadAdd.CargarAutomaticoAsync(_s.Conn, emp.RFC, emp.Nombre);
-                await ComercialPremium.CargarAutomaticoAsync(_s.Conn, emp.RFC, emp.Nombre);
-            }, "Revisión de pendientes terminada.");
-        }
-
-        private async void BtnSincronizarComercial_Click(object sender, RoutedEventArgs e)
-        {
-            var emp = _s.Empresa;
-            bool tieneIntegracion = !string.IsNullOrWhiteSpace(emp.ComercialConexionSql) || !string.IsNullOrWhiteSpace(emp.ComercialCarpetaXmlRecibidos) || !string.IsNullOrWhiteSpace(emp.ComercialCarpetaXmlEmitidos);
-            if (!tieneIntegracion)
-            {
-                Aviso("Esta empresa no tiene configurada la integración con Comercial. Configúrala en «Empresas y e.firma» → Editar.");
-                return;
-            }
-            if (_ocupado) return;
-            _ocupado = true; Cursor = System.Windows.Input.Cursors.Wait;
-            try
-            {
-                var fila = new EmpresaFila
-                {
-                    RFC = emp.RFC, Nombre = emp.Nombre, ComercialCarpetaXmlRecibidos = emp.ComercialCarpetaXmlRecibidos,
-                    ComercialCarpetaXmlEmitidos = emp.ComercialCarpetaXmlEmitidos, ComercialConexionSql = emp.ComercialConexionSql
-                };
-                var r = await ComercialSync.SincronizarTodoAsync(_s.Conn, fila);
-                string mensaje = (r.ImportadosRecibidos + r.ImportadosEmitidos) + " CFDI importados directo a Comercial, " + (r.CopiadosRecibidos + r.CopiadosEmitidos) + " copiados a carpeta.";
-                if (r.SinArchivoEnDisco > 0) mensaje += "\n" + r.SinArchivoEnDisco + " CFDI sin XML en disco (se omitieron).";
-                if (r.Errores > 0) mensaje += "\n" + r.Errores + " con error (ver Bitácora).";
-                Aviso(mensaje, "Sincronización con Comercial");
-            }
-            catch (Exception ex) { Aviso("No se pudo sincronizar:\n\n" + ex.Message, "BrosLMV Descargas", MessageBoxImage.Error); }
-            finally { _ocupado = false; Cursor = System.Windows.Input.Cursors.Arrow; }
-        }
-
-        // ---- Contabilidad (ADD) ----
-
-        private void BtnCargarContabilidad_ClicDerecho(object sender, System.Windows.Input.MouseButtonEventArgs e) { ConfigurarContabilidad(); e.Handled = true; }
-
-        private void BtnConfigurarContabilidad_Click(object sender, RoutedEventArgs e) => ConfigurarContabilidad();
-
-        private bool ConfigurarContabilidad()
-        {
-            var dlg = new ContabilidadWindow(_s.Conn, _s.Empresa.RFC, _s.Empresa.Nombre) { Owner = Ventana };
-            return dlg.ShowDialog() == true && BrosSatDb.ObtenerContabilidad(_s.Conn, _s.Empresa.RFC) != null;
-        }
-
-        private async void BtnCargarContabilidad_Click(object sender, RoutedEventArgs e)
-        {
-            var emp = _s.Empresa;
-            var cfg = BrosSatDb.ObtenerContabilidad(_s.Conn, emp.RFC);
-            if (cfg == null)
-            {
-                if (!ConfigurarContabilidad()) return;
-                cfg = BrosSatDb.ObtenerContabilidad(_s.Conn, emp.RFC);
-                if (cfg == null) return;
-            }
-            if (_ocupado) return;
-            _ocupado = true; Cursor = System.Windows.Input.Cursors.Wait;
-            BtnCargarContabilidad.IsEnabled = false;
-            try
-            {
-                var r = await ContabilidadAdd.CargarAsync(_s.Conn, emp.RFC, cfg, texto => Dispatcher.Invoke(() => BtnCargarContabilidad.Content = texto));
-                if (!r.Exito) { Aviso("No se pudo cargar a Contabilidad:\n\n" + r.Error, "Contabilidad", MessageBoxImage.Warning); return; }
-                string mensaje = r.Cargados + " XML cargados al ADD de Contabilidad, " + r.YaEstaban + " ya estaban.";
-                if (r.NoSeCargaron > 0) mensaje += "\n" + r.NoSeCargaron + " no se pudieron cargar (CONTPAQi los rechazó; revisa que sean CFDI válidos de este RFC).";
-                if (r.SinArchivo > 0) mensaje += "\n" + r.SinArchivo + " CFDI sin XML en disco (se omitieron).";
-                Aviso(mensaje, "Contabilidad");
-            }
-            catch (Exception ex) { Aviso("No se pudo cargar:\n\n" + ex.Message, "BrosLMV Descargas", MessageBoxImage.Error); }
-            finally { _ocupado = false; Cursor = System.Windows.Input.Cursors.Arrow; BtnCargarContabilidad.IsEnabled = true; BtnCargarContabilidad.Content = "Cargar a Contabilidad"; }
-        }
-
-        private async void BtnNuevaSolicitud_Click(object sender, RoutedEventArgs e)
-        {
-            var dlg = new SolicitarWindow { Owner = Ventana };
-            if (dlg.ShowDialog() != true) return;
-            var emp = _s.Empresa;
-
-            await EjecutarConBloqueo(async () =>
-            {
-                var (cert, llave) = CargarFiel(emp);
-                using (llave)
-                {
-                    var auth = await SatSoapClient.AutenticarAsync(cert, llave);
-                    if (!auth.Exito) throw new Exception("Autenticación: " + auth.Error);
-                    string tipo = dlg.EsRecibidos ? "Recibidos" : "Emitidos";
-
-                    // Un rango grande en UNA sola SolicitaDescarga arriesga un paquete demasiado grande (visto en vivo: 7+ meses -> 1332 CFDI, agoto sus
-                    // 2 descargas con contenido vacio, CodEstatus=5008, bug #16 en DOCUMENTACION.md). SolicitarWindow ya lo parte en tramos de mes de
-                    // calendario: una SolicitaDescarga real por tramo y, dentro de cada tramo, CFDI + Metadata juntos (pedido del usuario 2026-08-14):
-                    // Metadata da el numero exacto de lo que existe en el SAT (incluye cancelados) y sirve de respaldo con datos basicos.
-                    foreach (var (desdeTramo, hastaTramo) in dlg.Chunks)
-                    {
-                        var solicCfdi = await SatSoapClient.SolicitarDescargaAsync(cert, llave, auth.Token, rfcSolicitante: emp.RFC,
-                            rfcEmisor: dlg.EsRecibidos ? null : emp.RFC, rfcReceptor: dlg.EsRecibidos ? emp.RFC : null, desde: desdeTramo, hasta: hastaTramo, tipoSolicitud: "CFDI");
-                        if (!solicCfdi.Exito) throw new Exception("SolicitaDescarga (CFDI, " + desdeTramo.ToString("yyyy-MM") + "): " + solicCfdi.Error);
-                        BrosSatDb.RegistrarSolicitud(_s.Conn, solicCfdi.IdSolicitud, emp.RFC, tipo, desdeTramo, hastaTramo, "Manual", "CFDI");
-
-                        var solicMeta = await SatSoapClient.SolicitarDescargaAsync(cert, llave, auth.Token, rfcSolicitante: emp.RFC,
-                            rfcEmisor: dlg.EsRecibidos ? null : emp.RFC, rfcReceptor: dlg.EsRecibidos ? emp.RFC : null, desde: desdeTramo, hasta: hastaTramo, tipoSolicitud: "Metadata");
-                        if (!solicMeta.Exito) throw new Exception("SolicitaDescarga (Metadata, " + desdeTramo.ToString("yyyy-MM") + "): " + solicMeta.Error);
-                        BrosSatDb.RegistrarSolicitud(_s.Conn, solicMeta.IdSolicitud, emp.RFC, tipo, desdeTramo, hastaTramo, "Manual", "Metadata");
-                    }
-                }
-            }, "Solicitud(es) enviada(s) al SAT (CFDI y Metadata por cada mes). Usa «Revisar pendientes» en unos minutos para ver el estatus.");
-        }
-
-        private async Task EjecutarConBloqueo(Func<Task> accion, string mensajeExito)
-        {
-            if (_ocupado) return;
-            _ocupado = true; Cursor = System.Windows.Input.Cursors.Wait;
-            try { await accion(); CargarDetalle(); Aviso(mensajeExito); }
-            catch (Exception ex) { Aviso("Error: " + ex.Message, "BrosLMV Descargas", MessageBoxImage.Error); }
-            finally { _ocupado = false; Cursor = System.Windows.Input.Cursors.Arrow; }
-        }
-
-        // ---- Carga manual de XML / ZIP (boton o arrastrar y soltar) ----
-
-        private void BtnCargarXml_Click(object sender, RoutedEventArgs e)
-        {
-            var dlg = new Microsoft.Win32.OpenFileDialog { Multiselect = true, Filter = "CFDI (*.xml;*.zip)|*.xml;*.zip", Title = "Elige XML o ZIP de CFDI" };
-            if (dlg.ShowDialog(Ventana) == true) _ = CargarArchivosAsync(dlg.FileNames);
-        }
+        private async void BtnRevisar_Click(object sender, RoutedEventArgs e) => await Acciones.RevisarPendientesAsync(_s, Ventana, () => { Recargar(); _s.CalcularResumen(); });
+        private async void BtnNuevaDescarga_Click(object sender, RoutedEventArgs e) => await Acciones.NuevaDescargaAsync(_s, Ventana, () => { Recargar(); _s.CalcularResumen(); });
+        private async void BtnCargarXml_Click(object sender, RoutedEventArgs e) => await Acciones.ElegirYCargarArchivosAsync(_s, Ventana, () => { Recargar(); _s.CalcularResumen(); });
 
         private void Pagina_DragOver(object sender, DragEventArgs e)
         {
-            bool archivos = e.Data.GetDataPresent(DataFormats.FileDrop) && !_ocupado;
+            bool archivos = e.Data.GetDataPresent(DataFormats.FileDrop) && !Acciones.Ocupado;
             e.Effects = archivos ? DragDropEffects.Copy : DragDropEffects.None;
             ZonaSoltar.Visibility = archivos ? Visibility.Visible : Visibility.Collapsed;
             e.Handled = true;
@@ -267,37 +279,11 @@ namespace BrosLMV.DescargasUI.Paginas
 
         private void Pagina_DragLeave(object sender, DragEventArgs e) => ZonaSoltar.Visibility = Visibility.Collapsed;
 
-        private void Pagina_Drop(object sender, DragEventArgs e)
+        private async void Pagina_Drop(object sender, DragEventArgs e)
         {
             ZonaSoltar.Visibility = Visibility.Collapsed;
-            if (_ocupado || !e.Data.GetDataPresent(DataFormats.FileDrop)) return;
-            _ = CargarArchivosAsync((string[])e.Data.GetData(DataFormats.FileDrop));
-        }
-
-        private async Task CargarArchivosAsync(string[] rutas)
-        {
-            var datos = _s.DatosEmpresa();
-            if (datos == null) return;
-            _ocupado = true; Cursor = System.Windows.Input.Cursors.Wait;
-            try
-            {
-                var filas = await CargaManual.ImportarAsync(_s.Conn, datos, rutas);
-                int nuevos = filas.Count(f => f.Resultado == ResultadoCarga.Nuevo);
-                int ya = filas.Count(f => f.Resultado == ResultadoCarga.YaExistia);
-                var problemas = filas.Where(f => f.Resultado != ResultadoCarga.Nuevo && f.Resultado != ResultadoCarga.YaExistia).ToList();
-                var sb = new System.Text.StringBuilder();
-                sb.AppendLine("Revisados: " + filas.Count + " comprobante(s) de " + _s.Empresa.Nombre + ".");
-                sb.AppendLine("• Nuevos: " + nuevos);
-                sb.AppendLine("• Ya estaban: " + ya);
-                sb.AppendLine("• Con problema: " + problemas.Count);
-                foreach (var p in problemas.Take(12)) sb.AppendLine("    – " + p.Archivo + ": " + p.Detalle);
-                if (problemas.Count > 12) sb.AppendLine("    … y " + (problemas.Count - 12) + " más.");
-                if (nuevos > 0) sb.AppendLine(Environment.NewLine + "Su estatus ante el SAT se confirma en la siguiente verificación automática.");
-                Aviso(sb.ToString(), "Carga manual", problemas.Count > 0 ? MessageBoxImage.Warning : MessageBoxImage.Information);
-                CargarDetalle();
-            }
-            catch (Exception ex) { Aviso("No se pudo completar la carga:" + Environment.NewLine + Environment.NewLine + ex.Message, "Carga manual", MessageBoxImage.Warning); }
-            finally { _ocupado = false; Cursor = System.Windows.Input.Cursors.Arrow; }
+            if (Acciones.Ocupado || !e.Data.GetDataPresent(DataFormats.FileDrop)) return;
+            await Acciones.CargarArchivosAsync(_s, Ventana, (string[])e.Data.GetData(DataFormats.FileDrop), () => { Recargar(); _s.CalcularResumen(); });
         }
     }
 }

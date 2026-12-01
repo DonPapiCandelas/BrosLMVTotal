@@ -15,9 +15,9 @@
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
-        <Border Grid.Row="0" Background="#FEF3E2" BorderBrush="#FCD9A0" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,18">
-            <TextBlock Text="⚠ Esto manda 2 solicitudes reales (CFDI + Metadata) — gasta el doble de tu cupo diario del SAT."
-                       Foreground="#B45309" FontWeight="SemiBold" TextWrapping="Wrap"/>
+        <Border Grid.Row="0" Background="{StaticResource PincelAvisoFondo}" BorderBrush="{StaticResource PincelAvisoBorde}" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,18">
+            <TextBlock Text="Cada mes pide 2 solicitudes al SAT (los XML y el reporte del SAT) y gasta el doble de tu cupo diario."
+                       Foreground="{StaticResource PincelAviso}" FontWeight="SemiBold" TextWrapping="Wrap"/>
         </Border>
 
         <Grid Grid.Row="1" Margin="0,0,0,12">
@@ -25,7 +25,7 @@
                 <ColumnDefinition Width="90"/>
                 <ColumnDefinition Width="*"/>
             </Grid.ColumnDefinitions>
-            <TextBlock Text="Desde" VerticalAlignment="Center" Foreground="#64748B"/>
+            <TextBlock Text="Desde" VerticalAlignment="Center" Foreground="{StaticResource PincelTexto2}"/>
             <DatePicker Grid.Column="1" Name="FechaDesde"/>
         </Grid>
 
@@ -34,7 +34,7 @@
                 <ColumnDefinition Width="90"/>
                 <ColumnDefinition Width="*"/>
             </Grid.ColumnDefinitions>
-            <TextBlock Text="Hasta" VerticalAlignment="Center" Foreground="#64748B"/>
+            <TextBlock Text="Hasta" VerticalAlignment="Center" Foreground="{StaticResource PincelTexto2}"/>
             <DatePicker Grid.Column="1" Name="FechaHasta"/>
         </Grid>
 

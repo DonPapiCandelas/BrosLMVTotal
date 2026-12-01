@@ -65,7 +65,7 @@ namespace BrosLMV.DescargasUI
             DispatcherUnhandledException += (s, ex) =>
             {
                 try { BrosLMV.Descargas.Cola.Bitacora.EscribirError("UI: " + ex.Exception); } catch { }
-                try { MessageBox.Show("Ocurrio un error y la accion no se completo:\n\n" + ex.Exception.Message + "\n\nQuedo anotado en la bitacora.", "BrosLMV", MessageBoxButton.OK, MessageBoxImage.Warning); } catch { }
+                try { MessageBox.Show("Ocurrió un error y la acción no se completó:\n\n" + ex.Exception.Message + "\n\nQuedó anotado en Ajustes > Actividad.", "BrosLMV Descargas", MessageBoxButton.OK, MessageBoxImage.Warning); } catch { }
                 ex.Handled = true;
             };
 
@@ -104,7 +104,7 @@ namespace BrosLMV.DescargasUI
                 }
                 catch { }
                 if (!avisada)
-                    MessageBox.Show("BrosLMV Descargas ya está corriendo — revisa la bandeja del sistema (junto al reloj).",
+                    MessageBox.Show("BrosLMV Descargas ya está abierto. Búscalo en la bandeja del sistema, junto al reloj.",
                         "BrosLMV Descargas", MessageBoxButton.OK, MessageBoxImage.Information);
                 Shutdown();
                 Environment.Exit(0); // Shutdown() solo no basta: la ventana de StartupUri se crea igual

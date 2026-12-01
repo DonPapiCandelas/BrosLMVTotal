@@ -7,12 +7,12 @@
   <!-- Estilo Ghost/Tarjeta compartido en App.xaml; Etiqueta/Valor son unicos de esta ventana. -->
   <Window.Resources>
     <Style x:Key="Etiqueta" TargetType="TextBlock">
-      <Setter Property="Foreground" Value="#64748B"/>
+      <Setter Property="Foreground" Value="{StaticResource PincelTexto2}"/>
       <Setter Property="FontSize" Value="11"/>
       <Setter Property="Margin" Value="0,10,0,0"/>
     </Style>
     <Style x:Key="Valor" TargetType="TextBlock">
-      <Setter Property="Foreground" Value="#16263A"/>
+      <Setter Property="Foreground" Value="{StaticResource PincelTexto}"/>
       <Setter Property="FontSize" Value="13"/>
       <Setter Property="TextWrapping" Value="Wrap"/>
     </Style>
@@ -26,8 +26,8 @@
     </Grid.RowDefinitions>
 
     <StackPanel Grid.Row="0">
-      <TextBlock x:Name="LblTitulo" Text="CFDI" FontSize="18" FontWeight="Bold" Foreground="#16263A"/>
-      <TextBlock x:Name="LblUuid" Text="UUID" Foreground="#64748B" FontFamily="Consolas" FontSize="11" Margin="0,4,0,0"/>
+      <TextBlock x:Name="LblTitulo" Text="CFDI" FontSize="18" FontWeight="Bold" Foreground="{StaticResource PincelTexto}"/>
+      <TextBlock x:Name="LblUuid" Text="UUID" Foreground="{StaticResource PincelTexto2}" FontFamily="Consolas" FontSize="11" Margin="0,4,0,0"/>
     </StackPanel>
 
     <ScrollViewer Grid.Row="1" Margin="0,14,0,0" VerticalScrollBarVisibility="Auto">
@@ -76,9 +76,9 @@
           </StackPanel>
         </Grid>
 
-        <!-- En los sistemas: donde esta este CFDI (se llena con lo que lee «Mapa de CFDI»). -->
+        <!-- En los sistemas: donde esta este CFDI (se llena con lo que lee «Cargar a CONTPAQi»). -->
         <StackPanel x:Name="PanelSistemas" Margin="0,18,0,4">
-          <TextBlock Text="EN LOS SISTEMAS" Style="{StaticResource Etiqueta}" FontWeight="SemiBold" Margin="0,0,0,4"/>
+          <TextBlock Text="En los sistemas" Style="{StaticResource Etiqueta}" FontWeight="SemiBold" Margin="0,0,0,4"/>
           <TextBlock x:Name="ValSistemas" Style="{StaticResource Valor}" TextWrapping="Wrap"/>
 
           <StackPanel x:Name="PanelDocsComercial" Margin="0,12,0,0">
@@ -86,8 +86,8 @@
               <TextBlock Text="Documentos de Comercial Pro" Style="{StaticResource Etiqueta}" Margin="0"/>
               <Button x:Name="BtnVerDocumento" Content="Ver documento" Style="{StaticResource Ghost}" HorizontalAlignment="Right" IsEnabled="False" Click="BtnVerDocumento_Click"/>
             </Grid>
-            <TextBlock x:Name="LblDiferencia" Visibility="Collapsed" Foreground="#B91C1C" FontSize="12" TextWrapping="Wrap" Margin="0,6,0,0"/>
-            <DataGrid x:Name="GridDocsComercial" BorderThickness="1" BorderBrush="#E6E9EF" IsReadOnly="True" CanUserResizeRows="False" Margin="0,6,0,0" MouseDoubleClick="GridDocsComercial_MouseDoubleClick" SelectionChanged="GridDocsComercial_SelectionChanged">
+            <TextBlock x:Name="LblDiferencia" Visibility="Collapsed" Foreground="{StaticResource PincelCritico}" FontSize="12" TextWrapping="Wrap" Margin="0,6,0,0"/>
+            <DataGrid x:Name="GridDocsComercial" BorderThickness="1" BorderBrush="{StaticResource PincelBorde}" IsReadOnly="True" CanUserResizeRows="False" Margin="0,6,0,0" MouseDoubleClick="GridDocsComercial_MouseDoubleClick" SelectionChanged="GridDocsComercial_SelectionChanged">
               <DataGrid.Columns>
                 <DataGridTextColumn Header="Sistema" Binding="{Binding Sistema}" Width="80"/>
                 <DataGridTextColumn Header="Documento" Binding="{Binding Folio}" Width="*"/>
@@ -95,7 +95,7 @@
                 <DataGridTextColumn Header="Total" Binding="{Binding Total, StringFormat=N2}" Width="100"/>
                 <DataGridTextColumn Header="Total CFDI" Binding="{Binding TotalCfdiTexto}" Width="100"/>
                 <DataGridTextColumn Header="Diferencia" Binding="{Binding DiferenciaTexto}" Width="100">
-                  <DataGridTextColumn.ElementStyle><Style TargetType="TextBlock"><Setter Property="Foreground" Value="#B91C1C"/><Setter Property="FontWeight" Value="SemiBold"/></Style></DataGridTextColumn.ElementStyle>
+                  <DataGridTextColumn.ElementStyle><Style TargetType="TextBlock"><Setter Property="Foreground" Value="{StaticResource PincelCritico}"/><Setter Property="FontWeight" Value="SemiBold"/></Style></DataGridTextColumn.ElementStyle>
                 </DataGridTextColumn>
                 <DataGridTextColumn Header="Estado" Binding="{Binding EstadoTexto}" Width="100"/>
               </DataGrid.Columns>
@@ -104,7 +104,7 @@
 
           <StackPanel x:Name="PanelPolizas" Margin="0,16,0,0">
             <TextBlock Text="Pólizas de Contabilidad (historial)" Style="{StaticResource Etiqueta}" Margin="0"/>
-            <DataGrid x:Name="GridPolizas" BorderThickness="1" BorderBrush="#E6E9EF" IsReadOnly="True" CanUserResizeRows="False" Margin="0,6,0,0">
+            <DataGrid x:Name="GridPolizas" BorderThickness="1" BorderBrush="{StaticResource PincelBorde}" IsReadOnly="True" CanUserResizeRows="False" Margin="0,6,0,0">
               <DataGrid.Columns>
                 <DataGridTextColumn Header="Póliza" Binding="{Binding Referencia}" Width="200"/>
                 <DataGridTextColumn Header="Fecha" Binding="{Binding FechaTexto}" Width="100"/>
@@ -123,7 +123,7 @@
              otro grid segun el tipo, nunca los dos. -->
         <StackPanel x:Name="PanelPartidas">
           <TextBlock Text="Partidas" Style="{StaticResource Etiqueta}" Margin="0,18,0,4"/>
-          <DataGrid x:Name="GridConceptos" BorderThickness="1" BorderBrush="#E6E9EF" IsReadOnly="True" CanUserResizeRows="False">
+          <DataGrid x:Name="GridConceptos" BorderThickness="1" BorderBrush="{StaticResource PincelBorde}" IsReadOnly="True" CanUserResizeRows="False">
             <DataGrid.Columns>
               <DataGridTextColumn Header="Clave" Binding="{Binding ClaveProdServ}" Width="70"/>
               <DataGridTextColumn Header="Descripción" Binding="{Binding Descripcion}" Width="*"/>
@@ -136,7 +136,7 @@
 
         <StackPanel x:Name="PanelDocumentosPagados">
           <TextBlock Text="Documentos pagados" Style="{StaticResource Etiqueta}" Margin="0,18,0,4"/>
-          <DataGrid x:Name="GridDocumentosPagados" BorderThickness="1" BorderBrush="#E6E9EF" IsReadOnly="True" CanUserResizeRows="False">
+          <DataGrid x:Name="GridDocumentosPagados" BorderThickness="1" BorderBrush="{StaticResource PincelBorde}" IsReadOnly="True" CanUserResizeRows="False">
             <DataGrid.Columns>
               <DataGridTextColumn Header="UUID relacionado" Binding="{Binding UUIDRelacionado}" Width="220" ElementStyle="{StaticResource CeldaAtenuadaMono}"/>
               <DataGridTextColumn Header="Serie/Folio" Binding="{Binding SerieFolio}" Width="90"/>
