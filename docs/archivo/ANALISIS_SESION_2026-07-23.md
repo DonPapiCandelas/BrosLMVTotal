@@ -50,6 +50,7 @@ Aprovechan activos ya construidos (sobre todo el corpus de ingeniería inversa d
   lenguaje natural, citando las 500 tablas / 814 vistas / 22 hallazgos. Diferenciador que
   la competencia no puede replicar sin rehacer la ingeniería inversa.
 - **B. Los 22 hallazgos como aserciones ejecutables.** `verificar_esquema.ps1` que corra
+  cada hallazgo como test de contrato → detecta cambios de
   versión de CONTPAQi antes de que rompan scripts. Bajo esfuerzo, alto valor defensivo.
 - **C. Linter estático de scripts en la consola.** Antes de guardar en `zzBrosScript`:
   marcar `NonQuery` sin `Confirm`, escrituras fuera de transacción, `ctx.erp` en script

@@ -88,4 +88,4 @@ y los formatos PDF se vean de la misma familia sin ser idénticos.
 2. Usa los tokens de este archivo. Si necesitas un color que no está aquí, agrégalo
    aquí primero (con su porqué), no lo hardcodees suelto en un solo archivo.
 3. Para pantallas grandes o nuevas, prototipa el mockup visualmente antes de escribir
-   barato corregir un mockup que una pantalla ya construida.
+   XAML/HTML real: es mucho más barato corregir un mockup que una pantalla ya construida.
