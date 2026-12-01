@@ -87,7 +87,7 @@ namespace BrosLMV.Bancos.Pruebas
         }
 
         // Estado de cuenta oficial sintetico (datos inventados) para las pruebas del comprobante de lectura.
-        private static string OficialBbva(bool conTotales, bool conPeriodo, string diaMes3 = "19/JUN")
+        private static string OficialBbva(bool conTotales, bool conPeriodo, string diaMes3 = "19/JUN", decimal? saldoAnterior = null, decimal? saldoFinal = null)
         {
             return Armar(nueva =>
             {
@@ -95,6 +95,8 @@ namespace BrosLMV.Bancos.Pruebas
                 p1.P(318, 81, "No.", "de", "Cuenta", "1234567890");
                 if (conPeriodo) p1.P(318, 51, "DEL", "01/06/2026", "AL", "30/06/2026");
                 if (conTotales) { p1.P(10, 276, "Depositos", "/", "Abonos", "(+)", "2"); p1.P(10, 290, "Retiros", "/", "Cargos", "(-)", "1"); }
+                if (saldoAnterior.HasValue) { p1.P(10, 262, "Saldo", "Anterior"); p1.D(saldoAnterior.Value.ToString("#,##0.00", System.Globalization.CultureInfo.InvariantCulture), 220, 262); }
+                if (saldoFinal.HasValue) { p1.P(10, 304, "Saldo", "Final"); p1.D(saldoFinal.Value.ToString("#,##0.00", System.Globalization.CultureInfo.InvariantCulture), 220, 304); }
                 p1.P(9, 489, "Detalle", "de", "Movimientos", "Realizados");
                 p1.P(21, 530, "OPER").P(70, 530, "LIQ").P(381, 530, "CARGOS").P(427, 530, "ABONOS").P(469, 530, "OPERACION").P(536, 530, "LIQUIDACION");
                 p1.P(16, 544, "17/JUN").P(61, 544, "17/JUN").P(107, 544, "SPEI", "RECIBIDO", "CLIENTE", "UNO"); p1.D("1,000.00", 458, 544);
@@ -121,6 +123,21 @@ namespace BrosLMV.Bancos.Pruebas
             Assert.Equal(ComprobanteEstado.Cuadra, EstadoDe(OficialBbva(true, true), out c));
             Assert.Equal(2, c.PaginasTotal); Assert.Equal(0, c.PaginasSinTexto);
             Assert.Equal(new DateTime(2026, 6, 1), c.PeriodoDesde); Assert.Equal(new DateTime(2026, 6, 30), c.PeriodoHasta);
+        }
+
+        [Fact]
+        public void BbvaOficial_ElSaldoAnteriorMasLosMovimientosDebeDarElSaldoFinalQueDeclara()
+        {
+            // abonos 1,500.50 - cargos 300.00 = +1,200.50
+            Comprobante c;
+            Assert.Equal(ComprobanteEstado.Cuadra, EstadoDe(OficialBbva(true, true, "19/JUN", 5000m, 6200.50m), out c));
+            Assert.Equal(5000m, c.DeclSaldoInicial); Assert.Equal(6200.50m, c.DeclSaldoFinal);
+            Assert.Contains(c.Confirmaciones, x => x.StartsWith("Cuadra con el saldo del estado de cuenta"));
+            Assert.Equal(ComprobanteEstado.NoCuadra, EstadoDe(OficialBbva(true, true, "19/JUN", 5000m, 6000m), out c));
+            Assert.Contains(c.Motivos, m => m.StartsWith("El saldo anterior (5,000.00)") && m.Contains("saldo final 6,000.00"));
+            // sin esas lineas no se inventa nada
+            Assert.Equal(ComprobanteEstado.Cuadra, EstadoDe(OficialBbva(true, true), out c));
+            Assert.Null(c.DeclSaldoInicial); Assert.Null(c.DeclSaldoFinal);
         }
 
         [Fact]

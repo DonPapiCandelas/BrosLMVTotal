@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using BrosLMV.Bancos.Carga;
@@ -11,6 +11,7 @@ namespace BrosLMV.Bancos.Pruebas
 {
     // Contra el laboratorio BROSLMV_DESARROLLO (nunca contra una empresa de cliente). Si no hay SQL Server o no existe la base, se omiten.
     // Cada prueba limpia lo que escribio.
+    [Collection("laboratorio")]
     public class ComercialBancoTests
     {
         private static string Cadena()
@@ -43,7 +44,7 @@ namespace BrosLMV.Bancos.Pruebas
                 cn.Open();
                 using (var c = cn.CreateCommand())
                 {
-                    c.CommandText = "DELETE e FROM docEdoCtaBanco e JOIN zzBrosEdoCtaCarga l ON l.EdoCtaID=e.EdoCtaID WHERE l.Lote=@l; DELETE FROM zzBrosEdoCtaCarga WHERE Lote=@l";
+                    c.CommandText = "DELETE FROM zzBrosSaldoAjuste WHERE EdoCtaID IN (SELECT EdoCtaID FROM zzBrosEdoCtaCarga WHERE Lote=@l); DELETE e FROM docEdoCtaBanco e JOIN zzBrosEdoCtaCarga l ON l.EdoCtaID=e.EdoCtaID WHERE l.Lote=@l; DELETE FROM zzBrosEdoCtaCarga WHERE Lote=@l";
                     c.Parameters.AddWithValue("@l", lote); c.ExecuteNonQuery();
                 }
             }
@@ -52,6 +53,13 @@ namespace BrosLMV.Bancos.Pruebas
         private static BancoMov Mov(int orden, DateTime f, decimal cargo, decimal abono, decimal? saldo, string hora = null, string desc = "PRUEBA")
         {
             return new BancoMov { Orden = orden, Fecha = f, Cargo = cargo, Abono = abono, Saldo = saldo, Hora = hora == null ? (TimeSpan?)null : TimeSpan.Parse(hora), Descripcion = desc, Tipo = "SPEI recibido", ClaveRastreo = "RAS" + orden };
+        }
+
+        [Fact]
+        public void CuentasLeeLasLlavesDelLaboratorioBigint()
+        {
+            string cad; var cb = Laboratorio(out cad); if (cb == null) return;
+            Assert.NotEmpty(cb.Cuentas());
         }
 
         [Fact]
@@ -108,10 +116,14 @@ namespace BrosLMV.Bancos.Pruebas
                 var otros = new List<BancoMov> { Mov(1, f, 0, 1000m, 7000m, "12:00") };
                 Assert.Empty(Duplicados.Marcar(otros, existentes));
 
-                Assert.True(cb.ArchivoYaCargado("HASH-PRUEBA"));
+                var previa = cb.ArchivoYaCargado("HASH-PRUEBA");
+                Assert.NotNull(previa);
+                Assert.Equal(lote, previa.Lote);
+                Assert.Equal(3, previa.Movimientos);
+                Assert.Equal(DateTime.Today, previa.Fecha.Date);
             }
             finally { if (lote != Guid.Empty) Limpiar(cad, lote); }
-            Assert.False(cb.ArchivoYaCargado("HASH-PRUEBA"));
+            Assert.Null(cb.ArchivoYaCargado("HASH-PRUEBA"));
         }
 
         [Fact]
@@ -309,6 +321,70 @@ namespace BrosLMV.Bancos.Pruebas
                 Assert.Equal("otro", cb.Config(k));
             }
             finally { using (var cn = new SqlConnection(cad)) { cn.Open(); using (var c = cn.CreateCommand()) { c.CommandText = "DELETE FROM zzBrosBancoConfig WHERE Clave=@k"; c.Parameters.AddWithValue("@k", k); c.ExecuteNonQuery(); } } }
+        }
+
+        private static GrupoACargar GrupoDe(long cuenta, params BancoMov[] movs) { return new GrupoACargar { Cuenta = cuenta, Todos = movs.ToList() }; }
+
+        [Fact]
+        public void CargarElMismoGrupoDosVecesSinReanalizar_LaSegundaInsertaCero()
+        {
+            string cad; var cb = Laboratorio(out cad); if (cb == null) return;
+            var cuenta = cb.Cuentas().FirstOrDefault(c => c.Tipo == 1); if (cuenta == null) return;
+            var f = new DateTime(2031, 7, 10);
+            var lotes = new List<Guid>();
+            try
+            {
+                var movs = new[] { Mov(1, f, 0, 100m, 1000m, null, "UNO"), Mov(2, f, 40m, 0, 960m, null, "DOS") };
+                var grupo = GrupoDe(cuenta.Id, movs);
+                var r1 = cb.CargarGrupos(new[] { grupo }, "dos-veces.csv", "HASH-DOS-VECES", "bbva-txt"); lotes.Add(r1.Lote);
+                Assert.Equal(2, r1.Cargados); Assert.Equal(0, r1.Omitidos);
+                // sin volver a analizar (el mismo grupo, con la lista de repetidos vacia como estaba): alguien mas ya lo cargo
+                var r2 = cb.CargarGrupos(new[] { grupo }, "dos-veces.csv", "HASH-DOS-VECES", "bbva-txt"); lotes.Add(r2.Lote);
+                Assert.Equal(0, r2.Cargados); Assert.Equal(2, r2.Omitidos);
+                Assert.Equal(2, cb.Existentes(cuenta.Id, f, f).Count);
+            }
+            finally { foreach (var l in lotes) Limpiar(cad, l); }
+        }
+
+        [Fact]
+        public void LaRevalidacionNoOmiteUnTerceroIgualQueSiEraNuevo()
+        {
+            string cad; var cb = Laboratorio(out cad); if (cb == null) return;
+            var cuenta = cb.Cuentas().FirstOrDefault(c => c.Tipo == 1); if (cuenta == null) return;
+            var f = new DateTime(2031, 7, 11);
+            var lotes = new List<Guid>();
+            try
+            {
+                // ya hay dos iguales; el archivo trae tres: los dos primeros ya estaban (Repetidos) y el tercero es nuevo
+                var a = Mov(1, f, 0, 50m, null, null, "IGUAL"); var b = Mov(2, f, 0, 50m, null, null, "IGUAL"); var c3 = Mov(3, f, 0, 50m, null, null, "IGUAL");
+                a.ClaveRastreo = b.ClaveRastreo = c3.ClaveRastreo = "";
+                lotes.Add(cb.CargarGrupos(new[] { GrupoDe(cuenta.Id, a, b) }, "iguales1.csv", "HASH-IG1", null).Lote);
+                var g = GrupoDe(cuenta.Id, a, b, c3); g.Repetidos.Add(a); g.Repetidos.Add(b);
+                var r = cb.CargarGrupos(new[] { g }, "iguales2.csv", "HASH-IG2", null); lotes.Add(r.Lote);
+                Assert.Equal(1, r.Cargados); Assert.Equal(0, r.Omitidos);
+                Assert.Equal(3, cb.Existentes(cuenta.Id, f, f).Count);
+            }
+            finally { foreach (var l in lotes) Limpiar(cad, l); }
+        }
+
+        [Fact]
+        public void LaRevisionDeDuplicadosUsaElSaldoDelBancoGuardadoAunqueElBalanceNativoSeaCalculado()
+        {
+            string cad; var cb = Laboratorio(out cad); if (cb == null) return;
+            var cuenta = cb.Cuentas().FirstOrDefault(c => c.Tipo == 1); if (cuenta == null) return;
+            var f = new DateTime(2031, 8, 12);
+            var lotes = new List<Guid>();
+            try
+            {
+                for (int i = 0; i < 3; i++) lotes.Add(cb.Cargar(cuenta.Id, new[] { Mov(1, f, 0, 777m, 7777m, null, "SPEI SALDO BANCO") }, "sb" + i + ".csv", "HASH-SB" + i, "bbva-txt").Lote);
+                lotes.Add(cb.Cargar(cuenta.Id, new[] { Mov(2, f, 0, 5m, 7782m, null, "OTRO") }, "sb-otro.csv", "HASH-SB-OTRO", "bbva-txt").Lote);
+                // como en la Fase 2B: el Balance nativo es un saldo calculado, distinto en cada copia del mismo movimiento
+                Sql(cad, "UPDATE e SET Balance = 90000 + e.EdoCtaID FROM docEdoCtaBanco e JOIN zzBrosEdoCtaCarga l ON l.EdoCtaID = e.EdoCtaID WHERE l.ArchivoHash LIKE 'HASH-SB%'");
+                var g = Assert.Single(cb.DuplicadosExistentes(f, cuenta.Id));
+                Assert.Equal(2, g.Sobrantes.Count);
+                Assert.All(cb.Existentes(cuenta.Id, f, f), e => Assert.True(e.Saldo == 7777m || e.Saldo == 7782m));   // el saldo del banco, no el Balance
+            }
+            finally { foreach (var l in lotes) Limpiar(cad, l); }
         }
     }
 }

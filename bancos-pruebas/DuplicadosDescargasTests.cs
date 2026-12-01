@@ -39,9 +39,7 @@ namespace BrosLMV.Bancos.Pruebas
             Assert.DoesNotContain(del1al15[3], rep);
         }
 
-        // Bug conocido (Duplicados.Conflicto trata un saldo distinto como otro movimiento). Se corrige en la Fase 2 del plan de estabilidad:
-        // al arreglarlo, quitar el Skip y esta prueba debe pasar.
-        [Fact(Skip = "Bug conocido: se corrige en la Fase 2 (duplicados con fecha atrasada)")]
+        [Fact]
         public void MovimientoConFechaAtrasada_NoHaceQueLoYaCargadoSeRepita()
         {
             // Bajada del 1 al 12: se cargan el 10 y el 12.
@@ -53,6 +51,56 @@ namespace BrosLMV.Bancos.Pruebas
             Assert.Contains(del1al15[0], rep);       // el del 10 ya estaba
             Assert.Contains(del1al15[2], rep);       // el del 12 ya estaba aunque su saldo cambio
             Assert.DoesNotContain(del1al15[1], rep); // el del 11 es nuevo
+        }
+
+        private static BancoMov SinDatos(int dia, decimal abono, int orden) { return new BancoMov { Fecha = D(dia), Abono = abono, Orden = orden }; }
+
+        [Fact]
+        public void DosIgualesElMismoDia_CargadosEnLaPrimeraBajada_LaSegundaNoLosRepite()
+        {
+            var primera = new List<BancoMov> { SinDatos(5, 800m, 1), SinDatos(5, 800m, 2) };
+            var cargados = ComoCargados(primera);
+            var segunda = new List<BancoMov> { SinDatos(5, 800m, 1), SinDatos(5, 800m, 2), Mov(9, 0, 100, 5000, 3) };
+            var rep = Duplicados.Marcar(segunda, cargados);
+            Assert.Equal(2, rep.Count);
+            Assert.DoesNotContain(segunda[2], rep);
+        }
+
+        [Fact]
+        public void LaSegundaBajadaTraeUnTerceroIgual_SoloEseEsNuevo()
+        {
+            var cargados = ComoCargados(new List<BancoMov> { SinDatos(5, 800m, 1), SinDatos(5, 800m, 2) });
+            var segunda = new List<BancoMov> { SinDatos(5, 800m, 1), SinDatos(5, 800m, 2), SinDatos(5, 800m, 3) };
+            var rep = Duplicados.Marcar(segunda, cargados);
+            Assert.Equal(2, rep.Count);
+            Assert.Single(segunda, m => !rep.Contains(m));
+        }
+
+        [Fact]
+        public void MismoMovimientoConHoraDistinta_SonDistintos()
+        {
+            var cargados = new List<Existente> { new Existente { EdoCtaId = 1, Fecha = D(5), Abono = 800m, Hora = new TimeSpan(10, 0, 0) } };
+            var nuevo = new BancoMov { Fecha = D(5), Abono = 800m, Hora = new TimeSpan(15, 30, 0), Orden = 1 };
+            Assert.Empty(Duplicados.Marcar(new[] { nuevo }, cargados));
+        }
+
+        [Fact]
+        public void SecuenciaUnoDiezUnoQuinceUnoDieciseisConUnAtrasado_NadaSeRepiteYElAtrasadoEntra()
+        {
+            var existentes = new List<Existente>(); long id = 1; int cargadosTotal = 0;
+            // el banco recalcula el saldo de lo posterior al atrasado: el mismo movimiento llega con otro saldo
+            var b1 = new List<BancoMov> { Mov(3, 0, 1000, 11000, 1), Mov(7, 200, 0, 10800, 2), Mov(10, 0, 500, 11300, 3) };
+            var b2 = new List<BancoMov> { Mov(3, 0, 1000, 11000, 1), Mov(7, 200, 0, 10800, 2), Mov(10, 0, 500, 11300, 3), Mov(14, 300, 0, 11000, 4) };
+            // 1-16: llega tarde un cargo con fecha 8; cambian los saldos de todo lo posterior; ademas hay un renglon nuevo del 16
+            var b3 = new List<BancoMov> { Mov(3, 0, 1000, 11000, 1), Mov(7, 200, 0, 10800, 2), Mov(8, 60, 0, 10740, 3), Mov(10, 0, 500, 11240, 4), Mov(14, 300, 0, 10940, 5), Mov(16, 0, 90, 11030, 6) };
+            foreach (var bajada in new[] { b1, b2, b3 })
+            {
+                var rep = Duplicados.Marcar(bajada, existentes);
+                foreach (var m in bajada.Where(x => !rep.Contains(x)))
+                { existentes.Add(new Existente { EdoCtaId = id++, Fecha = m.Fecha, Cargo = m.Cargo, Abono = m.Abono, Saldo = m.Saldo }); cargadosTotal++; }
+            }
+            Assert.Equal(6, cargadosTotal);            // 3 + 1 (el del 14) + 2 (el atrasado del 8 y el del 16)
+            Assert.Equal(6, existentes.Count);
         }
     }
 }

@@ -146,5 +146,71 @@ namespace BrosLMV.Bancos.Pruebas
             Assert.Equal(EstadoArchivo.Revisar, a.Estado);
             Assert.Equal("El saldo no cuadra", a.Chip);
         }
+
+        [Fact]
+        public void UnArchivoCuyoHashYaSeCargoQuedaYaCargadoConSuFechaYLote()
+        {
+            var cta = new CuentaBanco { Id = 1, Nombre = "BBVA OPERACION", Banco = "BBVA BANCOMER", Numero = "0123456789" };
+            var previa = new CargaPrevia { Fecha = new DateTime(2026, 11, 10, 9, 30, 0), Lote = Guid.Parse("a1b2c3d4-0000-0000-0000-000000000000"), Archivo = "mov.txt", Movimientos = 3 };
+            string hashConsultado = null;
+            BuscarCargaPrevia buscar = h => { hashConsultado = h; return previa; };
+            var a = Analizador.Analizar(Archivo("mov.txt", BbvaTxt), null, Cuentas(cta), Nada, null, buscar);
+            Analizador.Asignar(a, a.Grupos[0], cta, Nada, null, buscar);
+            Assert.Equal(a.Hash, hashConsultado);
+            Assert.Equal(EstadoArchivo.YaCargado, a.Estado);
+            Assert.Equal("Ya se cargó", a.Chip);
+            Assert.Equal("Este archivo ya se cargó el 10/11/2026 (lote A1B2C3D4).", a.Mensaje);
+            // si esa carga se deshizo (ya no hay carga previa) vuelve a poder cargarse
+            var b = Analizador.Analizar(Archivo("mov2.txt", BbvaTxt), null, Cuentas(cta), Nada, null, h => null);
+            Analizador.Asignar(b, b.Grupos[0], cta, Nada, null, h => null);
+            Assert.Equal(EstadoArchivo.Listo, b.Estado);
+        }
+
+        [Fact]
+        public void LaVistaDeSaldoDiceInicialAbonosCargosYFinal_YSiElFinalCoincideConElBanco()
+        {
+            var cta = new CuentaBanco { Id = 1, Nombre = "BBVA OPERACION", Banco = "BBVA BANCOMER", Numero = "0123456789" };
+            var a = Analizador.Analizar(Archivo("mov.txt", BbvaTxt), null, Cuentas(cta), Nada);
+            Analizador.Asignar(a, a.Grupos[0], cta, Nada);
+            var v = a.Grupos[0].Saldo;
+            Assert.True(v.HayInicial); Assert.Equal("saldo del banco", v.Origen);
+            Assert.Equal(2060.04m, v.Inicial); Assert.Equal(15000m, v.Abonos); Assert.Equal(4727.68m, v.Cargos); Assert.Equal(12332.36m, v.Final);
+            Assert.True(v.CoincideBanco == true); Assert.Contains("coincide", v.TextoBanco);
+            Assert.Contains("Saldo inicial", v.Texto);
+
+            // si Comercial ya tiene un saldo anterior distinto, manda ese (es el que quedara en el Balance) y el final ya no coincide con el banco
+            BuscarSaldosIniciales comercial = (c, f) => new SaldosConocidos { Comercial = 100m, ComercialFecha = new DateTime(2026, 6, 2) };
+            Analizador.Asignar(a, a.Grupos[0], cta, Nada, null, null, comercial);
+            v = a.Grupos[0].Saldo;
+            Assert.Equal("último saldo en Comercial 02/06/2026", v.Origen); Assert.Equal(100m, v.Inicial); Assert.Equal(10372.32m, v.Final);
+            Assert.True(v.CoincideBanco == false); Assert.Contains("no coincide", v.TextoBanco);
+        }
+
+        [Fact]
+        public void SinSaldoEnElArchivoSeUsaElCapturado_YSinNingunoNoHaySaldoInicial()
+        {
+            var cta = new CuentaBanco { Id = 1, Nombre = "CUENTA SIN SALDO", Banco = "HSBC", Numero = "0123456789" };
+            string csv = "Fecha,Concepto,Cargo,Abono\n2026-06-01,PAGO UNO,100.00,\n2026-06-02,DEPOSITO,,50.00\n";
+            var a = Analizador.Analizar(Archivo("sinsaldo.csv", csv), null, Cuentas(cta), Nada);
+            Analizador.Asignar(a, a.Grupos[0], cta, Nada);
+            Assert.False(a.Grupos[0].Saldo.HayInicial); Assert.Contains("Sin saldo inicial", a.Grupos[0].Saldo.Texto);
+            Assert.False(a.Grupos[0].Saldo.CoincideBanco.HasValue);
+            BuscarSaldosIniciales captura = (c, f) => new SaldosConocidos { Capturado = 1000m, CapturadoFecha = new DateTime(2026, 6, 1) };
+            Analizador.Asignar(a, a.Grupos[0], cta, Nada, null, null, captura);
+            var v = a.Grupos[0].Saldo;
+            Assert.True(v.HayInicial); Assert.StartsWith("saldo inicial capturado", v.Origen); Assert.Equal(950m, v.Final);
+        }
+
+        [Fact]
+        public void LaContinuidadCompararContraElSaldoDelBancoQueDevuelveSaldoAnterior()
+        {
+            // el saldo previo ya viene en el sentido del banco (SaldoDespues si el renglon lo cargo Bancos): el aviso sale solo si ninguno coincide con el inicial del archivo
+            var cta = new CuentaBanco { Id = 1, Nombre = "BBVA OPERACION", Banco = "BBVA BANCOMER", Numero = "0123456789" };
+            var a = Analizador.Analizar(Archivo("mov.txt", BbvaTxt), null, Cuentas(cta), Nada);
+            Analizador.Asignar(a, a.Grupos[0], cta, Nada, (c, f) => new SaldoPrevio { Fecha = new DateTime(2026, 6, 2), Ultimo = 2060.04m, Saldos = new List<decimal> { 2060.04m } });
+            Assert.Equal("", a.Grupos[0].AvisoContinuidad);
+            Analizador.Asignar(a, a.Grupos[0], cta, Nada, (c, f) => new SaldoPrevio { Fecha = new DateTime(2026, 6, 2), Ultimo = 3000m, Saldos = new List<decimal> { 3000m } });
+            Assert.Equal("El saldo no continúa", a.Chip);
+        }
     }
 }

@@ -45,9 +45,22 @@ Duplicar, exportar/importar `.json`, volver al de fábrica.
 **Permisos.** Todos pueden usar la bandeja. Quién edita layouts: *todos* (predeterminado), *solo administradores* (grupo Admin de Comercial) o *usuarios elegidos*; solo un administrador cambia esa regla. Se guarda en `zzBrosBancoConfig`.
 
 ## Cero duplicados
-Mismo importe y misma fecha pueden ser dos movimientos. Para cada renglón del archivo se compara contra lo ya cargado (por BrosLMV, por otro cargador o a mano) con, en este orden: **hora de la
-transacción** (cuando el archivo la trae), **clave de rastreo**, **saldo después del movimiento**. Dos renglones que se contradicen en cualquiera de esas cosas nunca son el mismo; solo si no hay
-con qué distinguirlos se empareja por conteo. Se hace en dos vueltas para que el conteo no le robe la pareja a uno que sí tiene saldo.
+Mismo importe y misma fecha pueden ser dos movimientos. Para cada renglón del archivo se compara contra lo ya cargado (por BrosLMV, por otro cargador o a mano) con **hora de la
+transacción** (cuando el archivo la trae) y **clave de rastreo**. Dos renglones que se contradicen en cualquiera de esas cosas nunca son el mismo; si no hay con qué distinguirlos se empareja por conteo,
+uno a uno. **Desde la 3.2.9 el saldo ya no separa movimientos:** cuando el cliente baja «del 1 al día de hoy» varias veces en el mes (1-10, 1-15, 1-16…) y el banco mete un movimiento con fecha atrasada,
+el saldo de todo lo posterior cambia, y antes eso duplicaba lo ya cargado. Además, al guardar se vuelve a revisar dentro de la misma transacción con un bloqueo por cuenta (dos personas cargando a la vez no duplican)
+y, si el mismo archivo ya se cargó, dice cuándo y quién.
+
+## Saldo por movimiento (desde la 3.2.9)
+Comercial no calcula el saldo del estado de cuenta: muestra tal cual `docEdoCtaBanco.Balance`. Bancos guarda ahí el **saldo calculado** (anterior + abono − cargo, en el orden del día que trae el archivo,
+columna `Posicion` en `zzBrosEdoCtaCarga`) y deja el saldo que dio el banco aparte (`zzBrosEdoCtaCarga.SaldoDespues`) para compararlo. El saldo inicial sale, en este orden, del último saldo de la cuenta en
+Comercial, del saldo del banco en el primer renglón que lo trae, o del que la persona captura («Capturar saldo inicial», `zzBrosSaldoInicial`). Se recalcula solo al cargar; «Recalcular saldo…» muestra
+antes qué cambiaría. Cada cambio queda en `zzBrosSaldoAjuste` y se puede deshacer. En tarjetas la deuda se guarda negativa en `Balance` y se muestra en positivo («Deuda al cierre»).
+
+## Pantalla de la bandeja (desde la 3.2.9)
+Un solo veredicto por archivo (verde, ámbar o rojo, con la frase de qué hacer; el detalle en «Ver comprobación»), cuatro cifras (movimientos, cargos, abonos, saldo final o deuda al cierre), la tabla a
+todo lo alto (lo ya cargado en gris) y un solo botón «Cargar»; Duplicados, Recalcular saldo, Deshacer y Quitar archivo van en «Más». **Banco distinto:** si el banco del archivo no es el de la cuenta elegida
+(Banamex = Citibanamex, BBVA = Bancomer) no se carga hasta marcar «Sí, es la cuenta correcta».
 Lo propio de BrosLMV (hora, rastreo, saldo, layout, hash del archivo) se guarda en `zzBrosEdoCtaCarga`, ligado a cada renglón; `docEdoCtaBanco` no se ensancha.
 
 ## Cambio desde otro cargador (duplicados que ya existen)
@@ -70,7 +83,7 @@ FROM x WHERE rn > 1 GROUP BY FinancialEntityID, DateAffectation ORDER BY 2 DESC;
 ```
 
 ## Pruebas
-`dotnet test bancos-pruebas` (73 pruebas; 1 omitida a propósito hasta la Fase 2 de duplicados): regresión contra los 95 archivos reales de `Entrenamiento\Bancos` (privado, fuera del repo; se omite si no está; `BROSLMV_BANCOS_ACTUALIZAR_GOLDEN=1` acepta una mejora a propósito), layouts, anti-duplicados,
+`dotnet test bancos-pruebas` (115 pruebas; 2 más contra una copia de base con llaves `int` si existe `BROSLMV_BANCOS_PRUEBA_INT`): regresión contra los 95 archivos reales de `Entrenamiento\Bancos` (privado, fuera del repo; se omite si no está; `BROSLMV_BANCOS_ACTUALIZAR_GOLDEN=1` acepta una mejora a propósito), layouts, anti-duplicados,
 analizador y, contra el laboratorio `BROSLMV_DESARROLLO`, carga, deshacer, layouts versionados, configuración y permisos (se omiten sin SQL Server).
 
 ## Pendiente

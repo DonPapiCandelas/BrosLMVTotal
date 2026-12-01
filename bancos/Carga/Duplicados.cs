@@ -22,9 +22,11 @@ namespace BrosLMV.Bancos.Carga
 
     // Decide cuales movimientos de un archivo YA estan cargados. Mismo importe y misma fecha pueden ser dos movimientos distintos
     // (dos depositos iguales el mismo dia), asi que no basta contar: se compara con lo que distingue a un movimiento de otro.
-    //   1. hora de la transaccion        2. clave de rastreo        3. saldo despues del movimiento
-    // Dos renglones que se contradicen en cualquiera de esas cosas NUNCA son el mismo. Solo si no hay nada con que distinguirlos
-    // (un lado no trae saldo, hora ni rastreo) se empareja por conteo, como hacia el estado de cuenta de otro cargador.
+    //   1. hora de la transaccion        2. clave de rastreo
+    // Dos renglones que se contradicen en la hora o en la clave de rastreo NUNCA son el mismo. El SALDO ya no distingue: el banco recalcula
+    // los saldos posteriores cuando llega tarde un movimiento con fecha atrasada, asi que el mismo movimiento puede traer otro saldo en
+    // una descarga posterior. Un saldo igual si cuenta como senal fuerte (1a pasada); si no hay con que distinguirlos se empareja por
+    // conteo, como hacia el estado de cuenta de otro cargador.
     public static class Duplicados
     {
         private static bool SaldoUtil(decimal? s) { return s.HasValue && s.Value != 0m; }
@@ -39,7 +41,6 @@ namespace BrosLMV.Bancos.Carga
         {
             if (c.Hora.HasValue && e.Hora.HasValue && !IgualHora(c.Hora.Value, e.Hora.Value)) return true;
             if (!string.IsNullOrEmpty(c.ClaveRastreo) && !string.IsNullOrEmpty(e.Rastreo) && !string.Equals(c.ClaveRastreo, e.Rastreo, StringComparison.OrdinalIgnoreCase)) return true;
-            if (SaldoUtil(c.Saldo) && SaldoUtil(e.Saldo) && Math.Abs(c.Saldo.Value - e.Saldo.Value) > 0.005m) return true;
             return false;
         }
 
@@ -59,7 +60,13 @@ namespace BrosLMV.Bancos.Carga
         // Devuelve los movimientos del archivo que ya existen.
         public static HashSet<BancoMov> Marcar(IEnumerable<BancoMov> nuevos, IEnumerable<Existente> existentes)
         {
-            var dup = new HashSet<BancoMov>();
+            return new HashSet<BancoMov>(Emparejar(nuevos, existentes).Keys);
+        }
+
+        // Lo mismo que Marcar, pero diciendo con QUE renglon del estado de cuenta se emparejo cada movimiento del archivo (para renumerar el orden del dia).
+        public static Dictionary<BancoMov, Existente> Emparejar(IEnumerable<BancoMov> nuevos, IEnumerable<Existente> existentes)
+        {
+            var dup = new Dictionary<BancoMov, Existente>();
             var porClave = existentes.GroupBy(e => Clave(e.Fecha, e.Cargo, e.Abono)).ToDictionary(g => g.Key, g => g.OrderBy(e => e.EdoCtaId).ToList());
             var usados = new HashSet<Existente>();
             var lista = nuevos.OrderBy(m => m.Orden).ToList();
@@ -70,16 +77,16 @@ namespace BrosLMV.Bancos.Carga
                 List<Existente> e;
                 if (!porClave.TryGetValue(Clave(c.Fecha, c.Cargo, c.Abono), out e)) continue;
                 var par = e.FirstOrDefault(x => !usados.Contains(x) && !Conflicto(c, x) && Fuerte(c, x));
-                if (par != null) { usados.Add(par); dup.Add(c); }
+                if (par != null) { usados.Add(par); dup[c] = par; }
             }
             // Segunda vuelta: los que no tienen con que distinguirse se emparejan por conteo con lo que quedo sin pareja.
             foreach (var c in lista)
             {
-                if (dup.Contains(c)) continue;
+                if (dup.ContainsKey(c)) continue;
                 List<Existente> e;
                 if (!porClave.TryGetValue(Clave(c.Fecha, c.Cargo, c.Abono), out e)) continue;
                 var par = e.FirstOrDefault(x => !usados.Contains(x) && !Conflicto(c, x));
-                if (par != null) { usados.Add(par); dup.Add(c); }
+                if (par != null) { usados.Add(par); dup[c] = par; }
             }
             return dup;
         }
