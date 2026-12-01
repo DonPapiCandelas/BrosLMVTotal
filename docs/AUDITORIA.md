@@ -1,7 +1,7 @@
 # Guía para auditar BrosLMV
 
-Para quien haga una revisión externa del proyecto (otra IA o una persona). Léela completa
-antes de empezar. Complementa a [`../AGENTS.md`](../AGENTS.md), que sigue aplicando en todo.
+Para quien haga una revisión externa del proyecto. Léela completa
+antes de empezar. Complementa a [`../CONTRIBUTING.md`](../CONTRIBUTING.md) §8, que sigue aplicando en todo.
 
 ## 1. Qué es BrosLMV (en un párrafo)
 
@@ -21,7 +21,7 @@ producción de clientes). Una afirmación sin evidencia es un defecto.
 
 ## 2. Qué leer primero (y qué no)
 
-1. [`../AGENTS.md`](../AGENTS.md) — reglas no negociables.
+1. [`../CONTRIBUTING.md`](../CONTRIBUTING.md) §8 — reglas no negociables.
 2. [`ESTADO.md`](ESTADO.md) → [`ROADMAP.md`](ROADMAP.md) → [`INDICE.md`](INDICE.md).
 3. Según el área que audites, el documento que `INDICE.md` indique.
 
@@ -38,7 +38,7 @@ producción de clientes). Una afirmación sin evidencia es un defecto.
    — pero verifica).
 3. **Cómo funciona Comercial por dentro:** antes de afirmar algo, búscalo en `docs/`
    (sobre todo `MANUAL.md` §10–§12) y, **si tienes acceso local al repo**, en la carpeta
-   privada de ingeniería inversa que describe `AGENTS.md` §1 (empieza por su `README.md`;
+   privada de ingeniería inversa (no publicada; empieza por su `README.md`;
    tiene capturas nativas BEFORE/AFTER de cada documento). Si solo tienes GitHub, esa carpeta
    no está publicada: marca el hallazgo "requiere verificar contra la carpeta privada de
    ingeniería inversa".
@@ -57,9 +57,9 @@ producción de clientes). Una afirmación sin evidencia es un defecto.
 | # | Área | Qué buscar | Dónde |
 |---|---|---|---|
 | A | **Documentación vs. código de la API** | Cada método, parámetro y default de `ctx`/`ctx.erp` descrito en `MANUAL.md` §5–§7 y `SCRIPTING_CONTRATOS.md` existe con esa firma y ese comportamiento en `src/Scripting.cs` (y en Python, `workers/`). Métodos que existen en código y no están documentados | `src/Scripting.cs`, `src/HostClient.cs`, `workers/` |
-| B | **Seguridad** | SQL armado por concatenación con datos que puede escribir el usuario; manejo de contraseñas y credenciales (`AGENTS.md` §3.3); ACL del Named Pipe del host; que el modo solo-lectura (`ctx.SoloLectura`) bloquee de verdad toda escritura; que nada de `.gitignore`/carpetas privadas se haya colado al repo o a los instaladores | `src/`, `host/`, `instalador/`, `build/publicar_release.ps1` |
+| B | **Seguridad** | SQL armado por concatenación con datos que puede escribir el usuario; manejo de contraseñas y credenciales (`CONTRIBUTING.md` §8); ACL del Named Pipe del host; que el modo solo-lectura (`ctx.SoloLectura`) bloquee de verdad toda escritura; que nada de `.gitignore`/carpetas privadas se haya colado al repo o a los instaladores | `src/`, `host/`, `instalador/`, `build/publicar_release.ps1` |
 | C | **Plantillas de fábrica** (`instalador/scripts/`) | Que compilen y que respeten las reglas de `MANUAL.md` §12 (empresa propia nunca fija, `MustBeDelivered`, `CostPrice`, folio, `DeliverDocumentItemID` vs `SourceDocumentItemID`, agenda de pago). Ya se encontró un bug real así en v2.93.0 — puede haber más | `instalador/scripts/`, `MANUAL.md` §10–§12 |
-| D | **Coherencia de la documentación** | Contradicciones entre documentos, afirmaciones vencidas (versión, "pendiente" que ya está hecho), enlaces rotos, documentos huérfanos, duplicados | `docs/`, `README.md`, `AGENTS.md` |
+| D | **Coherencia de la documentación** | Contradicciones entre documentos, afirmaciones vencidas (versión, "pendiente" que ya está hecho), enlaces rotos, documentos huérfanos, duplicados | `docs/`, `README.md`, `CONTRIBUTING.md` |
 | E | **Build, pruebas y CI** | Que `build/verificar_regla_de_oro.ps1`, `build/probar_humo.ps1` y `.github/workflows/ci.yml` cubran lo que dicen cubrir; qué partes del código no tienen ninguna prueba | `build/`, `.github/` |
 | F | **Roadmap** | Si las prioridades de `ROADMAP.md` tienen sentido con la evidencia; qué falta; qué sobra | `ROADMAP.md` |
 

@@ -1,7 +1,7 @@
 # Estado del proyecto y cómo continuar
 
 > **Punto de entrada al retomar.** Corto a propósito — historia completa versión por versión
-> en [`CHANGELOG.md`](CHANGELOG.md), reglas no-negociables en [`../AGENTS.md`](../AGENTS.md).
+> en [`CHANGELOG.md`](CHANGELOG.md), reglas no-negociables en [`../CONTRIBUTING.md`](../CONTRIBUTING.md).
 > Bitácora larga de sesiones anteriores a 2026-09-27 (con contradicciones entre sí, léase con
 > cautela): [`ESTADO_ARCHIVO.md`](archivo/ESTADO_ARCHIVO.md).
 
@@ -13,7 +13,7 @@ código. Cada cambio en `src/` se acompaña, en el mismo commit, de: entrada en
 `src/assets/notas_version.html` + los `.md` afectados. Verificado por
 `build/verificar_regla_de_oro.ps1` (y en CI, `.github/workflows/ci.yml`, en cada push/PR).
 Todo cambio real, "gotcha" o límite descubierto va también a `MANUAL.md`, no solo al
-CHANGELOG — ver detalle en [`AGENTS.md`](../AGENTS.md).
+CHANGELOG — ver detalle en [`CONTRIBUTING.md`](../CONTRIBUTING.md).
 
 ## ⚠️ TRAMPA: compilar no es instalar
 
@@ -104,7 +104,7 @@ de pestañas, el estado de guardado y la restauración del contexto al salir de 
 | **Motor de Asientos Contables** | Validado en producción (cobros/pagos multi-moneda); en el repo solo está el motor de cálculo y el esquema | `MOTOR_ASIENTOS_CONTABLES.md` |
 | **Contabilidad** (SDK y modelo de datos) | Investigado y documentado; el SDK no se ha probado en vivo desde este repo | `SDK_CONTABILIDAD.md`, `CONTABILIDAD_MODELO_DATOS.md` |
 | **`BrosLMV.Descargas`** (descarga masiva SAT) | Subproducto independiente, instalador propio v2.5.1 | `descargas/DOCUMENTACION.md` |
-| **Punto de Venta** | Prototipo **privado**, fuera del repo público a propósito | `AGENTS.md` §1 |
+| **Punto de Venta** | Prototipo **privado**, fuera del repo público a propósito | — |
 
 Conocimiento consolidado recientemente (2026-09-27): el barrido de los proyectos de clientes
 terminó y lo genérico ya está en `MANUAL.md` (§10.5 vínculos entre documentos, §10.6

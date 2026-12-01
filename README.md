@@ -236,7 +236,7 @@ Todo lo del addon vive en `docs/` (orden de lectura sugerido en [`docs/INDICE.md
 | [`AUDITORIA.md`](docs/AUDITORIA.md) | Guía para revisar el proyecto desde fuera |
 | [`CHANGELOG.md`](docs/CHANGELOG.md) | Historial de versiones |
 
-Si vas a trabajar en el repo (persona o IA), empieza por [`AGENTS.md`](AGENTS.md).
+Si vas a trabajar en el repo, empieza por [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 `BrosLMV.Descargas` documenta su propio proyecto en un solo archivo, autocontenido:
 [`descargas/DOCUMENTACION.md`](descargas/DOCUMENTACION.md) (arquitectura, protocolo del SAT,

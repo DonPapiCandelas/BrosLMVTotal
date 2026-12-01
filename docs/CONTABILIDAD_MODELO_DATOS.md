@@ -296,13 +296,3 @@ contable** — por eso toda consulta de solo lectura contra `ct*` debe usar
 informativos; para un cierre exacto, correr sobre periodos ya cerrados
 (inmutables). Activar RCSI sería mejor pero es DDL sobre la base del
 producto — no lo actives sin autorización explícita del dueño de esa base.
-
-## 9. Lección de proceso: dos herramientas de IA, mismo repo, sin git
-
-En el proyecto de origen de esta documentación, dos sesiones de IA distintas
-trabajaron sobre el mismo repositorio **sin control de versiones**, y una
-reintrodujo silenciosamente errores que la otra ya había corregido —
-incluyendo el `AGENTS.md` del propio proyecto, el primer archivo que
-cualquier sesión nueva lee. Confirma, con un caso real, la razón detrás de la
-regla de oro de este repo: **nunca trabajar sin commits**, y menos con más de
-una IA tocando los mismos archivos.

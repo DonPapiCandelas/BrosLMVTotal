@@ -18,7 +18,7 @@ CxP debe comenzar como consulta conciliada, no como escritura financiera desde w
 No se cambió código del núcleo ni se ejecutaron escrituras contra empresas de clientes; no se certifica ausencia de otros defectos.
 
 ## Cobertura y límites
-Lectura de AGENTS/ESTADO/ROADMAP/INDICE/AUDITORIA; contraste del contrato con Scripting.cs/Runner; lectura focalizada de host/pipe, SDK, manual de documentos/vínculos/operaciones y paginación.
+Lectura de ESTADO/ROADMAP/INDICE/AUDITORIA; contraste del contrato con Scripting.cs/Runner; lectura focalizada de host/pipe, SDK, manual de documentos/vínculos/operaciones y paginación.
 Se incorporó conocimiento experimental reciente sobre módulos, alta de catálogos, permisos, XML/impuestos, generación nativa de pólizas y pagos.
 Mapa del producto: addon/Consola y SDK, Runner, host/workers/protocol, htmlpdf/correo, recetas, motor contable, subproducto de descargas, build/instalación/documentación.
 No se hizo revisión línea por línea exhaustiva de todo ese producto ni auditoría completa del subproducto de descargas/instaladores/prototipos. Tampoco pruebas COM, compilación/humo o restauración en esta sesión; si se necesita certificar todas las áreas, son un trabajo restante explícito, no un resultado aprobado.

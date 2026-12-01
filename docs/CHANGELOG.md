@@ -377,7 +377,7 @@ Esta versión separa lo que **sí requiere instalar** (componentes nuevos del ad
   cruzada está rota. Así el manual no se desactualiza. `build/sdk/generar_referencia_sdk.py` genera el manual desde el catálogo.
 
 ### Cambiado
-- Para documentar una función nueva ya no se edita `Consola.cs`: se agrega su entrada a `src/assets/sdk_catalogo.json` (regla nueva en `AGENTS.md`).
+- Para documentar una función nueva ya no se edita `Consola.cs`: se agrega su entrada a `src/assets/sdk_catalogo.json` (regla nueva en `CONTRIBUTING.md`).
 
 ## [2.97.1] — 2026-09-29 — Las claves no distinguen mayúsculas de minúsculas
 
@@ -498,7 +498,7 @@ Esta versión separa lo que **sí requiere instalar** (componentes nuevos del ad
 - **`ctx.erp.RefreshGrid()` nunca refrescaba el grid:** llamaba a `XEngine.RefreshGrid` sin parámetros y fallaba en silencio con
   `DISP_E_PARAMNOTOPTIONAL`. Ahora le pasa el grid actual (`janusGrid`) y, como recarga todo y deja la vista al principio, restaura la
   fila que tenías (`Row` + `EnsureVisible` del grid). Todos los scripts que ya lo llaman empiezan a refrescar de verdad. Nuevo estándar:
-  todo script que cambie datos visibles en una lista termina refrescando el grid (`AGENTS.md`, `MANUAL.md`).
+  todo script que cambie datos visibles en una lista termina refrescando el grid (`CONTRIBUTING.md`, `MANUAL.md`).
 
 ### Corregido (respecto a la primera versión del importador)
 - El alta de proveedor replica ahora las tablas que escribe Comercial al generar desde XML (entidad tipo 1,

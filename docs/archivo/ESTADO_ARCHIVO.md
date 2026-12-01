@@ -212,7 +212,7 @@ no solo lo muestra) — es lo que sigue.
 ## Estás aquí (2026-07-30, aún más tarde — v2.53.0, se repara la regla de oro rota + bug real del asistente)
 
 > Continuación directa de la entrada de abajo. El usuario avanzó por su cuenta (o delegó a
-> otra IA) entre v2.48.0 y v2.52.0 y esa parte **rompió la regla de oro del proyecto**: 4
+> otra persona) entre v2.48.0 y v2.52.0 y esa parte **rompió la regla de oro del proyecto**: 4
 > versiones seguidas sin entrada de `CHANGELOG.md`/`notas_version.html`. Se detectó al
 > pedirle al usuario "analiza qué está pasando, la interfaz no se parece a lo que me
 > mostraste".

@@ -2,7 +2,7 @@
 
 > Creado 2026-10-02. Es un plan, no una promesa de fechas: cada fase dice **qué se entrega, cómo se sabe que está
 > terminado y qué hay que verificar primero en el laboratorio**. Complementa a [`ROADMAP.md`](ROADMAP.md) (que sigue
-> siendo el listado general) y respeta [`AGENTS.md`](../AGENTS.md): regla de oro (CHANGELOG + versión + notas + `.md`
+> siendo el listado general) y respeta [`CONTRIBUTING.md`](../CONTRIBUTING.md): regla de oro (CHANGELOG + versión + notas + `.md`
 > en el mismo commit), sin nombres de clientes ni datos privados, nada escrito a mano que dependa de una empresa.
 
 ## 1. Qué significa «sacarlo al público de verdad»

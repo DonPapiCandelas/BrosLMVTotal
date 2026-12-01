@@ -18,7 +18,7 @@
 // Motor del asistente «Crear botón…»: lee y escribe la estructura del ribbon de Comercial
 // (engRibbonTab / engRibbonGroup / engRibbonControl / engRibbonMenu). Documentación: docs\CREAR_BOTON.md y docs\DISENO_CREAR_BOTON.md.
 //
-// Reglas (aprendidas en 2.94.0, ver AGENTS.md):
+// Reglas (aprendidas en 2.94.0, ver CONTRIBUTING.md):
 //  - Todo el SQL va por una SqlConnection propia (ctx.OpenConn) dentro de UNA transacción por empresa; nunca ctx.NonQuery/Scalar para lotes.
 //  - Solo se crean/cambian botones «BrosLMV.*» (los nativos no se tocan). Publicar es idempotente: si el botón ya existe, lo actualiza.
 //  - Antes de cambiar o quitar un botón se guarda una copia (zzBrosRibbonHist) para poder deshacer.

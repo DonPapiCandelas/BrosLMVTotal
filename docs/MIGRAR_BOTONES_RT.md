@@ -7,7 +7,7 @@ con 38, otra con 11): cómo leer esas tablas, a qué equivale cada pieza en Bros
 de los botones originales **no** hay que migrar.
 
 > Regla del repo: no se nombra la otra herramienta en documentación pública (ver
-> `AGENTS.md` §3). Aquí se habla solo de sus tablas.
+> `CONTRIBUTING.md` §8). Aquí se habla solo de sus tablas.
 
 ## 1. Dónde vive cada botón
 

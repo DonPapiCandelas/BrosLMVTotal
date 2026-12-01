@@ -1,7 +1,7 @@
 # Documentación BrosLMV — Índice
 
-> **Antes que nada**, lee [`../AGENTS.md`](../AGENTS.md) — reglas no negociables del repo
-> (regla de oro, qué nunca reimplementar, qué nunca se publica), para cualquier IA o persona.
+> **Antes que nada**, lee [`../CONTRIBUTING.md`](../CONTRIBUTING.md) — reglas no negociables del repo
+> (regla de oro, qué nunca reimplementar, qué nunca se publica).
 >
 > Este índice cubre el addon de Comercial PRO (botones + Consola), `BrosLMV.Runner` y
 > `htmlpdf/`. `BrosLMV.Descargas` es un subproducto independiente con su propia
@@ -77,7 +77,6 @@ Conexión protegida del ejecutor y límites de los consumidores: [RUNNER_SEGURID
 | [`../host/README.md`](../host/README.md) · [`../protocol/README.md`](../protocol/README.md) | Detalle del host y del protocolo |
 | [`REFERENCIAS_Y_VERIFICACION.md`](REFERENCIAS_Y_VERIFICACION.md) | Panel de Referencias de la Consola y método para verificar el API (⚠️ estado de v2.11.1) |
 | [`ESPECIFICACION.md`](ESPECIFICACION.md) | Blueprint de reconstrucción (⚠️ describe v2.18.0 — ver aviso dentro) |
-| [`PLANTILLA_PROYECTO_SATELITE.md`](PLANTILLA_PROYECTO_SATELITE.md) | Para proyectos de cliente que usan BrosLMV como referencia (`AGENTS.md` §6) |
 
 ## Gobernanza (raíz del repo)
 

@@ -18,7 +18,7 @@
 | # | Qué | Evidencia | Siguiente paso |
 |---|---|---|---|
 | ~~0.1~~ | ~~Regenerar el instalador y publicar release 2.93.0~~ | **Hecho 2026-09-28** — [v2.93.0](https://github.com/DonPapiCandelas/BrosLMVTotal/releases/tag/v2.93.0) | — |
-| 0.2 | **Primera auditoría externa** | El proyecto creció rápido y con varias IAs; la documentación se consolidó el 2026-09-27 | Seguir [`AUDITORIA.md`](AUDITORIA.md) |
+| 0.2 | **Primera auditoría externa** | El proyecto creció rápido; la documentación se consolidó el 2026-09-27 | Seguir [`AUDITORIA.md`](AUDITORIA.md) |
 | 0.3 | **Firmar digitalmente los `.exe`** | Un antivirus en un cliente marcó `BrosLMV.Host.exe` como ransomware (falso positivo) | Conseguir certificado de firma de código y firmar en `build/generar_exes.ps1` |
 
 ## P1 — Siguiente

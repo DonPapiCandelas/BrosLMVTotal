@@ -1135,10 +1135,6 @@ en C#).
   script"/"Nueva acción" como botones de primer nivel (se movieron al menú "Más opciones"
   en v2.52.0, ver arriba) — en su lugar aparecen "Guardar como" e "Importar paquete…",
   botones de uso más frecuente que antes competían por espacio.
-- `.agents/AGENTS.md` (nuevo): nota de un agente para sí mismo ("siempre que modifiques
-  código con scripts o herramientas de reemplazo, verifica con `git diff` antes de
-  compilar/empacar") — quedó con acentos corruptos (problema de codificación al escribirlo,
-  nunca corregido). No es parte del producto, es una nota operativa.
 
 ## [2.50.0] — 2026-07-30 — Rediseño de la barra de herramientas: acciones secundarias a un menú
 

@@ -1,7 +1,7 @@
 # verificar_terminos_prohibidos.ps1
 # Guardian: ningun archivo del repo (rastreado o nuevo), ningun mensaje de commit aun no
 # publicado en main, ni el nombre de la rama actual debe mencionar nombres de terceros,
-# clientes, servidores o rutas privadas (ver AGENTS.md #5 "Nunca nombrar terceros").
+# clientes, servidores o rutas privadas (ver CONTRIBUTING.md §8, "Nunca nombrar terceros").
 #
 # La lista vive SOLO en este equipo -- .terminos_prohibidos.local (raiz, no
 # versionado, ver .git\info\exclude). Si el archivo no existe (ej. un clon fresco o
@@ -27,11 +27,8 @@ if ($terminos.Count -eq 0) {
 }
 $rx = '(' + ($terminos -join '|') + ')'
 
-# Excepcion unica y deliberada: AGENTS.md nombra la carpeta privada de material de
-# terceros a proposito, para explicar por que ninguna otra carpeta debe reusar ese
-# nombre (ver AGENTS.md #1). Es la unica mencion permitida en todo el repo --
-# cualquier otra es una regresion real.
-$excepciones = @('AGENTS.md')
+# Sin excepciones: ningun archivo del repo puede mencionar esos nombres.
+$excepciones = @()
 
 Push-Location $raiz
 try {
@@ -92,7 +89,7 @@ if ($hallazgos.Count -gt 0) {
     Write-Host "TERMINOS PROHIBIDOS ENCONTRADOS (no commitear/publicar asi):" -ForegroundColor Red
     $hallazgos | ForEach-Object { Write-Host $_ -ForegroundColor Red }
     Write-Host ""
-    Write-Host "Ver AGENTS.md #5 y .terminos_prohibidos.local." -ForegroundColor Yellow
+    Write-Host "Ver CONTRIBUTING.md §8 y .terminos_prohibidos.local." -ForegroundColor Yellow
     exit 1
 }
 
