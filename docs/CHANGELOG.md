@@ -8,6 +8,14 @@ Formato: cada versión lista lo **Agregado**, **Cambiado**, **Corregido** o
 
 > Versiones 2.80.0 y anteriores: [`CHANGELOG_ARCHIVO.md`](archivo/CHANGELOG_ARCHIVO.md).
 
+## [3.2.9] — 2026-11-30 — Bancos: nunca duplicar, saldo por movimiento y pantalla más clara
+
+- **Corregido (duplicados):** al bajar el estado de cuenta «del 1 al día de hoy» varias veces en el mes (1-10, 1-15, 1-16…), un movimiento que el banco mete con fecha atrasada cambia el saldo de todo lo posterior y Bancos volvía a cargar lo que ya estaba. El saldo ya no separa movimientos (solo la hora y la clave de rastreo). Al guardar se revisa de nuevo dentro de la transacción con un bloqueo por cuenta, y si el mismo archivo ya se cargó dice cuándo y quién.
+- **Nuevo: saldo por movimiento.** Comercial no calcula el saldo del estado de cuenta; ahora Bancos guarda en cada renglón el saldo calculado (anterior + abono − cargo, en el orden del día del archivo) y conserva aparte el saldo que dio el banco para compararlo. Al cargar muestra «saldo inicial + abonos − cargos = saldo final» y de dónde salió el saldo inicial; si la cuenta no tiene, se captura («Capturar saldo inicial»). «Recalcular saldo…» enseña qué cambiaría antes de aplicar, y todo se puede deshacer. En tarjetas la deuda se guarda negativa y se muestra en positivo.
+- **Cambiado: pantalla de la bandeja.** Un solo veredicto por archivo (verde, ámbar o rojo, con la frase de qué hacer; el detalle en «Ver comprobación»), cuatro cifras grandes, la tabla de movimientos a todo lo alto sin doble barra de desplazamiento, lo ya cargado en gris, y un solo botón «Cargar»; Duplicados, Recalcular saldo, Deshacer y Quitar archivo pasan a «Más».
+- **Nuevo: banco distinto.** Si el archivo es de un banco y la cuenta elegida de otro (Banamex = Citibanamex, BBVA = Bancomer), no se carga hasta marcar «Sí, es la cuenta correcta».
+- Pruebas: 112 pasan (incluidas las de carga y saldo contra el laboratorio). Para volver atrás: etiqueta `respaldo/bancos-antes-fase2` o revertir el commit de esta versión.
+
 ## [3.2.8] — 2026-11-28 — Bancos: nunca «Listo» sin comprobar
 
 - **Corregido:** un PDF que no cuadraba con sus propios totales se podía cargar igual (el aviso decía «Revisa el detalle» y no llevaba a nada). Caso real: un Bancos instalado antes de la 3.2.7 leyó 2 de 141 movimientos de un «Libretón» de BBVA y el botón «Cargar» seguía activo.

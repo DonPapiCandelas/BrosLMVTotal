@@ -84,10 +84,14 @@ namespace BrosLMV.Bancos.Pruebas
         }
 
         [Fact]
-        public void SaldosQueSeContradicenNuncaSonElMismoMovimiento()
+        public void UnSaldoDistintoYaNoHaceDistintoAlMovimiento()
         {
+            // el banco recalcula los saldos posteriores cuando llega tarde un movimiento con fecha atrasada: el mismo movimiento trae otro saldo
             var a = Nuevo(2000m, 9000m);
-            Assert.DoesNotContain(a, Duplicados.Marcar(new[] { a }, new[] { Ya(2000m, 123456.78m) }));
+            Assert.Contains(a, Duplicados.Marcar(new[] { a }, new[] { Ya(2000m, 123456.78m) }));
+            // lo que si lo distingue es una hora o una clave de rastreo distintas
+            var b = Nuevo(2000m, 9000m, hora: "11:00");
+            Assert.DoesNotContain(b, Duplicados.Marcar(new[] { b }, new[] { Ya(2000m, 9000m, hora: "10:00") }));
         }
 
         [Fact]

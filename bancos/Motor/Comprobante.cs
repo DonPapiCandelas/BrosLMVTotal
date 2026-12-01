@@ -41,6 +41,7 @@ namespace BrosLMV.Bancos.Motor
         public int? DeclDepositosN, DeclRetirosN;
         public decimal? DeclDepositosImp, DeclRetirosImp;           // depositos = abonos, retiros = cargos
         public DateTime? PeriodoDesde, PeriodoHasta;
+        public decimal? DeclSaldoInicial, DeclSaldoFinal;           // «Saldo Anterior» y «Saldo Final» del estado de cuenta (cuentas de cheques: el saldo sube con los abonos)
         public bool EsperaTotales;                                  // la estrategia de lectura normalmente trae totales: si faltan, es un hueco
         public bool ExigeAbonosYCargos;                             // para dar por buenos los totales hacen falta los de cargos Y los de abonos
 
@@ -114,6 +115,16 @@ namespace BrosLMV.Bancos.Motor
             bool totalesSuficientes = totalesCuadran && (!ExigeAbonosYCargos || ((DeclDepositosImp.HasValue || DeclDepositosN.HasValue) && (DeclRetirosImp.HasValue || DeclRetirosN.HasValue)));
             if (EsperaTotales && !hayTotales) sin.Add("No encontré los totales del estado de cuenta: no puedo comprobar que se leyeron todos los movimientos. Revisa el detalle contra el PDF antes de cargar.");
             else if (totalesCuadran && !totalesSuficientes) sin.Add("El estado de cuenta no declara los cargos y los abonos completos: solo pude comprobar una parte. Revisa el detalle contra el PDF antes de cargar.");
+
+            // 1b) saldo anterior + abonos - cargos debe dar el saldo final que declara el propio documento
+            if (DeclSaldoInicial.HasValue && DeclSaldoFinal.HasValue)
+            {
+                decimal esperado = DeclSaldoInicial.Value + LeidosDepositosImp - LeidosRetirosImp;
+                if (Math.Abs(esperado - DeclSaldoFinal.Value) > 0.011m)
+                    no.Add("El saldo anterior (" + DeclSaldoInicial.Value.ToString("#,##0.00", ci) + ") más los abonos (" + LeidosDepositosImp.ToString("#,##0.00", ci) + ") menos los cargos (" + LeidosRetirosImp.ToString("#,##0.00", ci) +
+                        ") da " + esperado.ToString("#,##0.00", ci) + ", pero el estado de cuenta dice saldo final " + DeclSaldoFinal.Value.ToString("#,##0.00", ci) + ": falta o sobra algún movimiento.");
+                else Confirmaciones.Add("Cuadra con el saldo del estado de cuenta: saldo anterior " + DeclSaldoInicial.Value.ToString("#,##0.00", ci) + " + abonos − cargos = saldo final " + DeclSaldoFinal.Value.ToString("#,##0.00", ci) + ".");
+            }
 
             // 2) periodo
             if (PeriodoDesde.HasValue && PeriodoHasta.HasValue && FechaMin.HasValue && FechaMax.HasValue && (FechaMin.Value < PeriodoDesde.Value || FechaMax.Value > PeriodoHasta.Value))

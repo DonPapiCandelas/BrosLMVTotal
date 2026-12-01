@@ -81,6 +81,10 @@ namespace BrosLMV.BancosUI
                         var ed = new EditorLayoutVentana(_ventana.Ctx, lay, m, true, _ventana.Bandeja.Layouts) { Owner = _ventana };
                         ed.Show(); ed.UpdateLayout(); quien = ed;
                     }
+                    long ctaFoto; string arcFoto = Environment.GetEnvironmentVariable("BROSLMV_BANCOS_SELECCION");
+                    if (!string.IsNullOrEmpty(arcFoto) && long.TryParse(Environment.GetEnvironmentVariable("BROSLMV_BANCOS_CUENTA"), out ctaFoto)) _ventana.Bandeja.PrepararFoto(arcFoto, ctaFoto);
+                    if (pagina == "recalcular" && long.TryParse(Environment.GetEnvironmentVariable("BROSLMV_BANCOS_CUENTA"), out ctaFoto)) { quien = _ventana.Bandeja.VentanaRecalcularFoto(ctaFoto, new DateTime(2026, 11, 17)); }
+                    else if (pagina == "capturar") { var vc = _ventana.Bandeja.VentanaCapturaFoto(); if (vc != null) quien = vc; }
                     bool cargar = Environment.GetEnvironmentVariable("BROSLMV_BANCOS_AUTOCARGAR") == "1";
                     if (cargar) _ventana.Bandeja.CargarListos();
                     var t2 = new DispatcherTimer { Interval = TimeSpan.FromSeconds(cargar ? 5 : 1.5) };

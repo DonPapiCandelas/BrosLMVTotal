@@ -290,6 +290,9 @@ namespace BrosLMV.Bancos.Motor
             // Los totales de importe que trae el propio estado de cuenta (al final del detalle): si las sumas no coinciden, falta algun renglon.
             decimal? TotalImporte(string patron) { foreach (var pg in pags) foreach (var l in Lineas(pg)) if (Regex.IsMatch(l.Txt, patron)) { var mt = l.W.FirstOrDefault(w => Monto.IsMatch(w.T)); if (mt != null) return Num(mt.T); } return null; }
             comp.DeclRetirosImp = TotalImporte(@"(?i)^TOTAL IMPORTE CARGOS"); comp.DeclDepositosImp = TotalImporte(@"(?i)^TOTAL IMPORTE ABONOS");
+            // «Saldo Anterior» y «Saldo Final» del resumen de la primera pagina.
+            decimal? SaldoPrimera(string patron) { foreach (var l in lin1) { var m = Regex.Match(l.Txt, patron); if (m.Success) return Num(m.Groups[1].Value); } return null; }
+            comp.DeclSaldoInicial = SaldoPrimera(@"(?i)\bSaldo\s+Anterior\b\s*\$?\s*(-?[\d,]+\.\d{2})"); comp.DeclSaldoFinal = SaldoPrimera(@"(?i)\bSaldo\s+Final\b(?!\s+Promedio)\s*(?:\(\+\))?\s*\$?\s*(-?[\d,]+\.\d{2})");
             return res;
         }
 
