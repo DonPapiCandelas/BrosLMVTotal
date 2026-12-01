@@ -152,7 +152,7 @@ ORDER BY f.FinancialEntityName"))
                 while (r.Read())
                     lista.Add(new CuentaBanco
                     {
-                        Id = r.GetInt64(0), Nombre = r.GetString(1), Numero = r.GetString(2), Clabe = r.GetString(3), Banco = r.GetString(4), Moneda = r.GetString(5), Tipo = Convert.ToInt32(r.GetValue(6)),
+                        Id = Id(r, 0), Nombre = r.GetString(1), Numero = r.GetString(2), Clabe = r.GetString(3), Banco = r.GetString(4), Moneda = r.GetString(5), Tipo = Convert.ToInt32(r.GetValue(6)),
                         UltimoSaldo = r.IsDBNull(7) ? (decimal?)null : Math.Round((decimal)Convert.ToDouble(r.GetValue(7)), 2), UltimaFecha = r.IsDBNull(8) ? (DateTime?)null : r.GetDateTime(8)
                     });
             return lista;
@@ -178,12 +178,17 @@ WHERE e.FinancialEntityID=@c AND e.DeletedOn IS NULL AND e.DateAffectation >= @a
                     while (r.Read())
                         lista.Add(new Existente
                         {
-                            EdoCtaId = r.GetInt64(0), Fecha = r.GetDateTime(1).Date, Cargo = Dinero(r.GetValue(2)), Abono = Dinero(r.GetValue(3)),
+                            EdoCtaId = Id(r, 0), Fecha = r.GetDateTime(1).Date, Cargo = Dinero(r.GetValue(2)), Abono = Dinero(r.GetValue(3)),
                             Saldo = r.IsDBNull(4) ? (decimal?)null : Dinero(r.GetValue(4)), Hora = r.IsDBNull(5) ? (TimeSpan?)null : (TimeSpan)r.GetValue(5), Rastreo = r.IsDBNull(6) ? "" : r.GetString(6)
                         });
             }
             return lista;
         }
+
+        // Las llaves de Comercial son bigint en unas bases e int en otras: nunca se lee con GetInt64/GetInt32 ni con un cast directo.
+        private static long Id(IDataRecord r, int i) { return Convert.ToInt64(r.GetValue(i), System.Globalization.CultureInfo.InvariantCulture); }
+        private static int Ent(IDataRecord r, int i) { return Convert.ToInt32(r.GetValue(i), System.Globalization.CultureInfo.InvariantCulture); }
+        private static long Escalar(object o) { return Convert.ToInt64(o, System.Globalization.CultureInfo.InvariantCulture); }
 
         private static decimal Dinero(object o) { return Math.Round((decimal)Convert.ToDouble(o, System.Globalization.CultureInfo.InvariantCulture), 2); }
 
@@ -201,7 +206,7 @@ WHERE l.ArchivoHash=@h AND l.Deshecho=0 ORDER BY l.ID DESC"))
                 using (var r = c.ExecuteReader())
                 {
                     if (!r.Read()) return null;
-                    return new CargaPrevia { Lote = r.GetGuid(0), Fecha = r.GetDateTime(1), UsuarioId = Convert.ToInt32(r.GetValue(2)), Usuario = r.GetString(3), Archivo = r.GetString(4), Movimientos = r.GetInt32(5) };
+                    return new CargaPrevia { Lote = r.GetGuid(0), Fecha = r.GetDateTime(1), UsuarioId = Convert.ToInt32(r.GetValue(2)), Usuario = r.GetString(3), Archivo = r.GetString(4), Movimientos = Ent(r, 5) };
                 }
             }
         }
@@ -283,7 +288,7 @@ OUTPUT inserted.EdoCtaID VALUES (@emp, @f, @c, @d, @deb, @cre, @bal, @ref, GETDA
                             // el saldo del banco queda aparte (zzBrosEdoCtaCarga.SaldoDespues); aqui va un valor provisional y enseguida se recalcula el saldo corrido de la cuenta
                             c.Parameters.AddWithValue("@bal", m.Saldo.HasValue ? (double)m.Saldo.Value : 0.0);
                             c.Parameters.AddWithValue("@ref", Corto(m.Referencia.Length > 0 ? m.Referencia : m.ClaveRastreo, 255)); c.Parameters.AddWithValue("@u", _usuario);
-                            id = Convert.ToInt64(c.ExecuteScalar());
+                            id = Escalar(c.ExecuteScalar());
                         }
                         using (var c = Cmd(cn, @"SET NOCOUNT ON; INSERT INTO zzBrosEdoCtaCarga (Lote, UserID, FinancialEntityID, EdoCtaID, Archivo, Tipo, ClaveRastreo, RfcContraparte, NombreContraparte, Hora, SaldoDespues, LayoutId, ArchivoHash, BancoContraparte, ClabeContraparte, Posicion, SaldoDeuda)
 VALUES (@l,@u,@c,@e,@a,@t,@k,@r,@n,@h,@s,@ly,@ah,@bc,@cl,@p,@sd)", tx))
@@ -356,7 +361,7 @@ WHERE ID = (SELECT TOP 1 ID FROM zzBrosEdoCtaCarga WHERE EdoCtaID=@e AND Deshech
 WHERE l.Lote=@l AND l.Deshecho=0 AND e.DeletedOn IS NULL AND ISNULL(e.FinancialOperationID,0)=0 GROUP BY e.FinancialEntityID", tx))
                     {
                         c.Parameters.AddWithValue("@l", lote);
-                        using (var r = c.ExecuteReader()) while (r.Read()) fechas[r.GetInt64(0)] = r.GetDateTime(1).Date;
+                        using (var r = c.ExecuteReader()) while (r.Read()) fechas[Id(r, 0)] = r.GetDateTime(1).Date;
                     }
                     foreach (var cta in fechas.Keys.OrderBy(x => x)) TomarCandadoDeCuenta(cn, tx, cta);
                     int bajas, ligados;
@@ -402,8 +407,8 @@ WHERE e.DeletedOn IS NULL AND e.DateAffectation >= @d AND (@c IS NULL OR e.Finan
                     while (r.Read())
                         lista.Add(new RenglonEdoCta
                         {
-                            EdoCtaId = r.GetInt64(0), CuentaId = r.GetInt64(1), Cuenta = r.GetString(2), Fecha = r.GetDateTime(3).Date, Cargo = Dinero(r.GetValue(4)), Abono = Dinero(r.GetValue(5)),
-                            Saldo = r.IsDBNull(6) ? (decimal?)null : Dinero(r.GetValue(6)), Descripcion = r.GetString(7), Ligado = r.GetInt32(8) == 1, Cargado = r.IsDBNull(9) ? (DateTime?)null : r.GetDateTime(9)
+                            EdoCtaId = Id(r, 0), CuentaId = Id(r, 1), Cuenta = r.GetString(2), Fecha = r.GetDateTime(3).Date, Cargo = Dinero(r.GetValue(4)), Abono = Dinero(r.GetValue(5)),
+                            Saldo = r.IsDBNull(6) ? (decimal?)null : Dinero(r.GetValue(6)), Descripcion = r.GetString(7), Ligado = Ent(r, 8) == 1, Cargado = r.IsDBNull(9) ? (DateTime?)null : r.GetDateTime(9)
                         });
             }
             return lista;
@@ -471,7 +476,7 @@ WHERE EdoCtaID IN (" + lista + @") AND DeletedOn IS NULL AND ISNULL(FinancialOpe
             using (var c = Cmd(cn, "SELECT FinancialEntityID, MIN(DateAffectation) FROM zzBrosEdoCtaBaja WHERE Lote=@l AND FinancialEntityID IS NOT NULL AND DateAffectation IS NOT NULL GROUP BY FinancialEntityID", tx))
             {
                 c.Parameters.AddWithValue("@l", lote);
-                using (var r = c.ExecuteReader()) while (r.Read()) fechas[r.GetInt64(0)] = r.GetDateTime(1).Date;
+                using (var r = c.ExecuteReader()) while (r.Read()) fechas[Id(r, 0)] = r.GetDateTime(1).Date;
             }
             return fechas;
         }
@@ -538,7 +543,7 @@ WHERE e.FinancialEntityID=@c AND e.DeletedOn IS NULL AND e.DateAffectation >= @d
                         decimal? banco = r.IsDBNull(6) ? (decimal?)null : Math.Round(Convert.ToDecimal(r.GetValue(6)), 2) * (deuda ? -1m : 1m);
                         lista.Add(new RenglonSaldo
                         {
-                            EdoCtaId = r.GetInt64(0), Fecha = r.GetDateTime(1).Date, Cargo = Dinero(r.GetValue(2)), Abono = Dinero(r.GetValue(3)),
+                            EdoCtaId = Id(r, 0), Fecha = r.GetDateTime(1).Date, Cargo = Dinero(r.GetValue(2)), Abono = Dinero(r.GetValue(3)),
                             Balance = r.IsDBNull(4) ? (decimal?)null : Dinero(r.GetValue(4)), Posicion = r.IsDBNull(5) ? (int?)null : Convert.ToInt32(r.GetValue(5)), SaldoBanco = banco
                         });
                     }
@@ -561,7 +566,7 @@ ORDER BY e.DateAffectation DESC, ISNULL(k.Posicion, 2147483647) DESC, e.EdoCtaID
                 using (var r = c.ExecuteReader())
                 {
                     if (!r.Read()) return null;
-                    return new AnclaComercial { EdoCtaId = r.GetInt64(0), Balance = Dinero(r.GetValue(1)), Fecha = r.GetDateTime(2).Date };
+                    return new AnclaComercial { EdoCtaId = Id(r, 0), Balance = Dinero(r.GetValue(1)), Fecha = r.GetDateTime(2).Date };
                 }
             }
         }
@@ -703,7 +708,7 @@ WHERE a.Lote=@l AND a.Revertido=0 AND e.DeletedOn IS NULL AND NOT EXISTS (SELECT
                 using (var r = c.ExecuteReader())
                     while (r.Read())
                     {
-                        long cta = r.GetInt64(0); DateTime f = r.GetDateTime(1).Date;
+                        long cta = Id(r, 0); DateTime f = r.GetDateTime(1).Date;
                         DateTime ya; if (!fechaPorCuenta.TryGetValue(cta, out ya) || f < ya) fechaPorCuenta[cta] = f;
                     }
             }
@@ -735,7 +740,7 @@ WHERE a.Lote=@l AND a.Revertido=0 AND e.DeletedOn IS NULL AND NOT EXISTS (SELECT
                     }
                     var cuentas = new List<long>();
                     using (var c = Cmd(cn, "SELECT DISTINCT e.FinancialEntityID FROM zzBrosSaldoAjuste a JOIN docEdoCtaBanco e ON e.EdoCtaID=a.EdoCtaID WHERE a.Lote=@l ORDER BY 1", tx))
-                    { c.Parameters.AddWithValue("@l", lote); using (var r = c.ExecuteReader()) while (r.Read()) cuentas.Add(r.GetInt64(0)); }
+                    { c.Parameters.AddWithValue("@l", lote); using (var r = c.ExecuteReader()) while (r.Read()) cuentas.Add(Id(r, 0)); }
                     foreach (var cta in cuentas) TomarCandadoDeCuenta(cn, tx, cta);
                     int ok, no;
                     RestaurarBalances(cn, tx, lote, out ok, out no, new Dictionary<long, DateTime>());
@@ -789,7 +794,7 @@ WHERE e.FinancialEntityID=@c AND e.DeletedOn IS NULL AND " + conSaldo + @"
                         while (r.Read())
                         {
                             if (r.IsDBNull(1)) continue;
-                            decimal s = Dinero(r.GetValue(1)); long id = r.GetInt64(0); int pos = Convert.ToInt32(r.GetValue(3));
+                            decimal s = Dinero(r.GetValue(1)); long id = Id(r, 0); int pos = Convert.ToInt32(r.GetValue(3));
                             if (!sp.Saldos.Contains(s)) sp.Saldos.Add(s);
                             if (r.GetDateTime(2).Date == dia && (pos > ultimaPos || (pos == ultimaPos && id > ultimoId))) { ultimaPos = pos; ultimoId = id; sp.Ultimo = s; }
                         }
@@ -817,7 +822,7 @@ GROUP BY CONVERT(nvarchar(100), e.TransactionSyncFyID) ORDER BY MAX(e.CreatedOn)
                     c.Parameters.AddWithValue("@d", DateTime.Today.AddDays(-Math.Max(1, dias)));
                     using (var r = c.ExecuteReader())
                         while (r.Read())
-                            lista.Add(new OtroCargador { Nombre = r.GetString(0), Renglones = r.GetInt32(1), Desde = r.GetDateTime(2), Hasta = r.GetDateTime(3) });
+                            lista.Add(new OtroCargador { Nombre = r.GetString(0), Renglones = Ent(r, 1), Desde = r.GetDateTime(2), Hasta = r.GetDateTime(3) });
                 }
             }
             return lista;

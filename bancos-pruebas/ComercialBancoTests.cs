@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using BrosLMV.Bancos.Carga;
@@ -53,6 +53,13 @@ namespace BrosLMV.Bancos.Pruebas
         private static BancoMov Mov(int orden, DateTime f, decimal cargo, decimal abono, decimal? saldo, string hora = null, string desc = "PRUEBA")
         {
             return new BancoMov { Orden = orden, Fecha = f, Cargo = cargo, Abono = abono, Saldo = saldo, Hora = hora == null ? (TimeSpan?)null : TimeSpan.Parse(hora), Descripcion = desc, Tipo = "SPEI recibido", ClaveRastreo = "RAS" + orden };
+        }
+
+        [Fact]
+        public void CuentasLeeLasLlavesDelLaboratorioBigint()
+        {
+            string cad; var cb = Laboratorio(out cad); if (cb == null) return;
+            Assert.NotEmpty(cb.Cuentas());
         }
 
         [Fact]

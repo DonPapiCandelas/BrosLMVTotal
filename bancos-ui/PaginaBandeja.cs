@@ -91,11 +91,11 @@ namespace BrosLMV.BancosUI
         // ---------- arranque ----------
         public async Task IniciarAsync()
         {
+            await RecargarCuentasAsync();
             try
             {
                 await Task.Run(() =>
                 {
-                    _cuentas = _ctx.Banco.Cuentas();
                     _layouts = Catalogo.Combinar(_ctx.Banco.LayoutsEmpresa());
                     _carpeta = _ctx.Banco.Config("carpeta", "");
                 });
@@ -106,6 +106,20 @@ namespace BrosLMV.BancosUI
             PonerCarpeta(_carpeta, false);
             Pintar();
             Escanear();
+        }
+
+        private void AgregarAviso(string texto) { _mensaje = (string.IsNullOrEmpty(_mensaje) ? "" : _mensaje + " · ") + texto; }
+
+        // Lee las cuentas de la empresa. Si falla o no hay ninguna, lo dice en la franja (antes la lista quedaba vacia sin explicacion).
+        private async Task RecargarCuentasAsync()
+        {
+            try
+            {
+                var lista = await Task.Run(() => _ctx.Banco.Cuentas());
+                _cuentas = lista;
+                if (lista.Count == 0) AgregarAviso("No hay cuentas de la empresa en Cuentas bancarias y tarjetas de Comercial.");
+            }
+            catch (Exception ex) { AgregarAviso("No pude leer las cuentas bancarias de Comercial: " + ex.Message); }
         }
 
         public void RecargarLayouts()
@@ -665,7 +679,7 @@ namespace BrosLMV.BancosUI
             v.ShowDialog();
             if (v.Cambio)
             {
-                try { _cuentas = await Task.Run(() => _ctx.Banco.Cuentas()); } catch { }
+                await RecargarCuentasAsync();
                 foreach (var a in _items.ToList()) Reanalizar(a);
             }
             Pintar();
@@ -802,7 +816,7 @@ namespace BrosLMV.BancosUI
                 _mensaje += " · " + (cta != null ? cta.Nombre + ": " : "") + r.Resumen + (r.Ajustados > 0 ? " (se ajustó el saldo de " + r.Ajustados.ToString("#,##0") + " renglones)" : "") +
                     (r.SinSaldoInicial ? ". SIN SALDO INICIAL: el saldo empezó en cero; captura el saldo inicial y usa «Recalcular saldo…»" : "") + (r.Diferencias > 0 ? ". " + r.TextoDiferencias : "");
             }
-            try { _cuentas = await Task.Run(() => _ctx.Banco.Cuentas()); } catch { }
+            await RecargarCuentasAsync();
             if (errorArchivo == null) await AvisarSiHayRepetidos();
             foreach (var a in _items.Where(i => i.Estado == EstadoArchivo.Listo && !File.Exists(i.Ruta)).ToList()) { _items.Remove(a); if (_sel == a) _sel = null; }
             foreach (var a in _items.ToList()) if (a.Estado != EstadoArchivo.SinLayout && a.Estado != EstadoArchivo.Error) Reanalizar(a);
@@ -831,7 +845,7 @@ namespace BrosLMV.BancosUI
                 int sobran = RevisionDuplicados.TotalSobrantes(grupos);
                 if (sobran > 0) _mensaje = (string.IsNullOrEmpty(_mensaje) ? "" : _mensaje + " · ") + "Ojo: hay " + sobran + " renglones repetidos en el estado de cuenta (no los cargó Bancos). Revísalos en «Duplicados…».";
             }
-            catch { }
+            catch (Exception ex) { AgregarAviso("No pude revisar si hay renglones repetidos en el estado de cuenta: " + ex.Message); }
             try
             {
                 var otros = await Task.Run(() => _ctx.Banco.OtrosCargadores(3));
@@ -841,7 +855,7 @@ namespace BrosLMV.BancosUI
                     _mensaje = (string.IsNullOrEmpty(_mensaje) ? "" : _mensaje + " · ") + "Otro cargador (" + o.Nombre + ") agregó " + o.Renglones + " renglones desde el " + o.Desde.ToString("dd/MM") + ": si sigue cargando a la vez que Bancos aparecerán repetidos.";
                 }
             }
-            catch { }
+            catch (Exception ex) { AgregarAviso("No pude revisar si otra herramienta está cargando al estado de cuenta: " + ex.Message); }
         }
 
         // «Más ▾»: lo que no es la accion principal. Los manejadores son los de siempre.

@@ -83,7 +83,7 @@ FROM x WHERE rn > 1 GROUP BY FinancialEntityID, DateAffectation ORDER BY 2 DESC;
 ```
 
 ## Pruebas
-`dotnet test bancos-pruebas` (112 pruebas): regresión contra los 95 archivos reales de `Entrenamiento\Bancos` (privado, fuera del repo; se omite si no está; `BROSLMV_BANCOS_ACTUALIZAR_GOLDEN=1` acepta una mejora a propósito), layouts, anti-duplicados,
+`dotnet test bancos-pruebas` (115 pruebas; 2 más contra una copia de base con llaves `int` si existe `BROSLMV_BANCOS_PRUEBA_INT`): regresión contra los 95 archivos reales de `Entrenamiento\Bancos` (privado, fuera del repo; se omite si no está; `BROSLMV_BANCOS_ACTUALIZAR_GOLDEN=1` acepta una mejora a propósito), layouts, anti-duplicados,
 analizador y, contra el laboratorio `BROSLMV_DESARROLLO`, carga, deshacer, layouts versionados, configuración y permisos (se omiten sin SQL Server).
 
 ## Pendiente
