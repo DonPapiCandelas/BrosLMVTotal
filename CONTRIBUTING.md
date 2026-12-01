@@ -41,9 +41,13 @@ Estas reglas son **obligatorias** y mantienen la calidad del proyecto (detalle c
 
 ## 3. Compilar y probar
 
-Requiere **.NET SDK** (8+). Desde la raíz:
+Requiere **.NET SDK** (8+) e internet la primera vez. Desde la raíz:
 
 ```powershell
+# Solo la primera vez: descarga lo que no se versiona (librerías de terceros y runtime de Python)
+.\build\descargar_librerias_externas.ps1   # deja los DLL en instalador\lib
+.\build\descargar_python.ps1               # deja CPython embebido en instalador\runtimes\python
+
 # Compila el núcleo (DLL) y actualiza instalador\bin
 .\build\generar_instalador.ps1
 
