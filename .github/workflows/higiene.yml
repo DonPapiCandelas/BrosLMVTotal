@@ -1,0 +1,50 @@
+name: Higiene
+
+# Revisa que nada de lo que se sube traiga rastro de herramientas de IA ni archivos de contexto para IA.
+# Las expresiones usan corchetes ([x]) para que este archivo no se encuentre a si mismo.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  higiene:
+    name: higiene
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Revisar mensajes, archivos y contenido
+        env:
+          EVENTO: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          CABEZA: ${{ github.event.pull_request.head.sha }}
+          ANTES: ${{ github.event.before }}
+          DESPUES: ${{ github.sha }}
+        run: |
+          PATRON='[c]laude|[a]nthropic|[c]o-authored-by|[g]enerated with|[c]hatgpt|[g]emini|[c]opilot|[h]aiku|[s]onnet'
+          ARCHIVOS='(^|/)\.[c]laude(/|$)|(^|/)\.[a]gents(/|$)|^([C]LAUDE|[A]GENTS)\.md$'
+          if [ "$EVENTO" = "pull_request" ]; then
+            RANGO="$BASE..$CABEZA"
+          elif echo "$ANTES" | grep -Eq '^0+$'; then
+            RANGO="$DESPUES"
+          else
+            RANGO="$ANTES..$DESPUES"
+          fi
+          FALLO=0
+
+          if git log "$RANGO" --format=%B | grep -n -i -E "$PATRON"; then
+            echo "::error::Un mensaje de commit trae rastro de herramientas de IA."; FALLO=1
+          fi
+          if git ls-files | grep -E "$ARCHIVOS"; then
+            echo "::error::Hay archivos de contexto para IA en el repositorio."; FALLO=1
+          fi
+          if git grep -I -n -i -E "$PATRON" -- . ; then
+            echo "::error::El contenido del repositorio menciona herramientas de IA."; FALLO=1
+          fi
+          exit $FALLO
