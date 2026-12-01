@@ -100,6 +100,12 @@ GROUP BY YEAR(c.FechaEmision), MONTH(c.FechaEmision)", conn))
             return filas.Values.OrderByDescending(f => f.Anio).ThenByDescending(f => f.Mes).ThenBy(f => f.Tipo).ToList();
         }
 
+        // UNICA fuente de «faltantes por mes» para la interfaz (Inicio y Descargas del SAT): suma recibidos y emitidos por mes de FECHA DE EMISION
+        // (el mes del CFDI en el reporte del SAT, no el de la solicitud ni el de la descarga). Solo devuelve los meses con faltantes, en orden.
+        public static List<(int Anio, int Mes, int Faltan)> FaltantesPorMes(IEnumerable<ConciliacionFila> filas) =>
+            filas.Where(f => f.Faltan > 0).GroupBy(f => (f.Anio, f.Mes)).Select(g => (g.Key.Anio, g.Key.Mes, g.Sum(x => x.Faltan)))
+                 .OrderBy(x => x.Item1).ThenBy(x => x.Item2).ToList();
+
         // CSV con encabezado, separado por comas y entre comillas (se abre bien en Excel).
         public static string ACsv(IEnumerable<ConciliacionFila> filas)
         {

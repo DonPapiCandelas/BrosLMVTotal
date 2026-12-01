@@ -33,6 +33,7 @@ namespace BrosLMV.Descargas.Desinstalador
         {
             var sb = new StringBuilder();
 
+            QuitarTareaVigilante();   // antes que el servicio: si no, podria reiniciarlo mientras se borra
             sb.AppendLine(DetenerYQuitarServicio() ? "✓ Servicio de Windows eliminado" : "(el servicio ya no existía)");
 
             foreach (var p in Process.GetProcessesByName("BrosLMV.DescargasUI"))
@@ -115,6 +116,16 @@ namespace BrosLMV.Descargas.Desinstalador
             catch { /* no critico -- ya no queda servicio que la lea */ }
 
             return sb.ToString();
+        }
+
+        static void QuitarTareaVigilante()
+        {
+            try
+            {
+                var psi = new ProcessStartInfo("schtasks.exe", "/Delete /TN \"BrosLMV Descargas Vigilante\" /F") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
+                using (var p = Process.Start(psi)) { p.StandardOutput.ReadToEnd(); p.StandardError.ReadToEnd(); p.WaitForExit(15000); }
+            }
+            catch { /* no existia */ }
         }
 
         static bool DetenerYQuitarServicio()

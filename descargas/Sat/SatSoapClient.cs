@@ -50,8 +50,53 @@ namespace BrosLMV.Descargas.Sat
         public string RespuestaCruda;
     }
 
+    // Cliente HTTP COMPARTIDO (un solo HttpClient para todo el proceso: no agota sockets y reutiliza conexiones) con
+    // TIMEOUT EXPLICITO por peticion. Antes cada llamada creaba su HttpClient con el timeout por defecto (100 s),
+    // y una descarga grande podia cortarse o una llamada colgada tardar demasiado. Un timeout se informa como
+    // "Error de red" (TimeoutException atrapada por quien llama): sin CodEstatus, se reintenta y NO cuenta como rechazo.
+    // Mantiene la forma de uso de HttpClient (DefaultRequestHeaders / PostAsync) para no tocar el resto del cliente SOAP.
+    internal sealed class SoapHttp : IDisposable
+    {
+        // Infinite en el cliente: el limite lo pone cada peticion con su propio CancellationTokenSource.
+        private static HttpClient _compartido = new HttpClient { Timeout = System.Threading.Timeout.InfiniteTimeSpan };
+        // Solo pruebas: cliente con un manejador falso.
+        internal static HttpClient Compartido { get => _compartido; set => _compartido = value; }
+
+        private readonly TimeSpan _timeout;
+        private readonly System.Collections.Generic.List<(string, string)> _cabeceras = new System.Collections.Generic.List<(string, string)>();
+
+        public SoapHttp(TimeSpan timeout) { _timeout = timeout; }
+
+        public SoapHttp DefaultRequestHeaders => this;
+
+        public bool TryAddWithoutValidation(string nombre, string valor) { _cabeceras.Add((nombre, valor)); return true; }
+
+        public async Task<HttpResponseMessage> PostAsync(string url, HttpContent contenido)
+        {
+            using (var peticion = new HttpRequestMessage(HttpMethod.Post, url) { Content = contenido })
+            using (var cts = new System.Threading.CancellationTokenSource(_timeout))
+            {
+                foreach (var (nombre, valor) in _cabeceras) peticion.Headers.TryAddWithoutValidation(nombre, valor);
+                try
+                {
+                    // ResponseContentRead (por defecto): el cuerpo completo tambien queda dentro del limite de tiempo.
+                    return await _compartido.SendAsync(peticion, cts.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (cts.IsCancellationRequested)
+                {
+                    throw new TimeoutException("tiempo de espera agotado (" + (int)_timeout.TotalSeconds + " s) sin respuesta del SAT");
+                }
+            }
+        }
+
+        public void Dispose() { }
+    }
     internal static class SatSoapClient
     {
+        // Autenticar/solicitar/verificar/consultar: respuestas chicas. Descargar paquete: ZIP que puede pesar decenas de MB.
+        internal static TimeSpan TimeoutPeticion = TimeSpan.FromMinutes(2);
+        internal static TimeSpan TimeoutDescarga = TimeSpan.FromMinutes(10);
+
         private const string UrlAutenticacion = "https://cfdidescargamasivasolicitud.clouda.sat.gob.mx/Autenticacion/Autenticacion.svc";
         private const string SoapActionAutentica = "http://DescargaMasivaTerceros.gob.mx/IAutenticacion/Autentica";
 
@@ -84,7 +129,7 @@ namespace BrosLMV.Descargas.Sat
             var sobre = SatFirmaXml.FirmarAutentica(cert, llavePrivada);
             string xmlSobre = sobre.OuterXml;
 
-            using (var http = new HttpClient())
+            using (var http = new SoapHttp(TimeoutPeticion))
             {
                 var contenido = new StringContent(xmlSobre, Encoding.UTF8, "text/xml");
                 contenido.Headers.Remove("Content-Type");
@@ -182,7 +227,7 @@ namespace BrosLMV.Descargas.Sat
                 doc, cert, llavePrivada, rfcSolicitante, rfcEmisor, rfcReceptor, desde, hasta, tipoSolicitud, estadoComprobante, estadoTodos);
             solicitaDescarga.AppendChild(solicitudFirmada);
 
-            using (var http = new HttpClient())
+            using (var http = new SoapHttp(TimeoutPeticion))
             {
                 var contenido = new StringContent(doc.OuterXml, Encoding.UTF8, "text/xml");
                 contenido.Headers.Remove("Content-Type");
@@ -264,7 +309,7 @@ namespace BrosLMV.Descargas.Sat
             var solicitudFirmada = SatFirmaXml.FirmarVerificaSolicitud(doc, cert, llavePrivada, idSolicitud, rfcSolicitante);
             verifica.AppendChild(solicitudFirmada);
 
-            using (var http = new HttpClient())
+            using (var http = new SoapHttp(TimeoutPeticion))
             {
                 var contenido = new StringContent(doc.OuterXml, Encoding.UTF8, "text/xml");
                 contenido.Headers.Remove("Content-Type");
@@ -357,7 +402,7 @@ namespace BrosLMV.Descargas.Sat
             var peticionFirmada = SatFirmaXml.FirmarPeticionDescarga(doc, cert, llavePrivada, idPaquete, rfcSolicitante);
             peticionEntrada.AppendChild(peticionFirmada);
 
-            using (var http = new HttpClient())
+            using (var http = new SoapHttp(TimeoutDescarga))
             {
                 var contenido = new StringContent(doc.OuterXml, Encoding.UTF8, "text/xml");
                 contenido.Headers.Remove("Content-Type");
@@ -500,7 +545,7 @@ namespace BrosLMV.Descargas.Sat
             expresionEl.InnerText = expresion;
             consulta.AppendChild(expresionEl);
 
-            using (var http = new HttpClient())
+            using (var http = new SoapHttp(TimeoutPeticion))
             {
                 var contenido = new StringContent(doc.OuterXml, Encoding.UTF8, "text/xml");
                 contenido.Headers.Remove("Content-Type");

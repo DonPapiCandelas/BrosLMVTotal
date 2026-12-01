@@ -1,5 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
+  <Import Project="VersionDescargas.props" />
+
   <!--
     Fase 0 (prototipo): firma de sobres SOAP para el Servicio de Descarga Masiva de CFDI del
     SAT, usando la FIEL del contribuyente. Todavia SIN llamadas de red al SAT: solo arma y
@@ -20,7 +22,7 @@
     <AssemblyName>BrosLMV.Descargas</AssemblyName>
     <RootNamespace>BrosLMV.Descargas</RootNamespace>
     <Nullable>disable</Nullable>
-    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
     <Deterministic>true</Deterministic>
     <!-- DPAPI (DpapiHelper.cs) solo corre en Windows: este programa siempre corre ahi, no hace falta el aviso. -->
     <NoWarn>CA1416</NoWarn>
@@ -33,6 +35,8 @@
     <PackageReference Include="Microsoft.Data.SqlClient" Version="5.2.2" />
     <!-- DPAPI (DataProtectionScope) para cifrar la contrasena de la FIEL: no viene en el BCL de .NET 8. -->
     <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="8.0.0" />
+    <!-- Estado del servicio de Windows (vigilante y diagnostico). -->
+    <PackageReference Include="System.ServiceProcess.ServiceController" Version="8.0.1" />
   </ItemGroup>
 
   <ItemGroup>

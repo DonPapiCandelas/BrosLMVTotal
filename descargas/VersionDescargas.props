@@ -1,0 +1,15 @@
+<Project>
+  <!--
+    UNICA fuente de la version del producto BrosLMV.Descargas. Todos los proyectos de descargas*
+    (CLI, UI, servicio, instalador, desinstalador) importan este archivo; generar_exes_descargas.ps1
+    tambien lo lee para nombrar los instaladores. Para subir de version se cambia SOLO aqui.
+  -->
+  <PropertyGroup>
+    <VersionDescargas>3.5.0</VersionDescargas>
+    <Version>$(VersionDescargas)</Version>
+    <AssemblyVersion>$(VersionDescargas).0</AssemblyVersion>
+    <FileVersion>$(VersionDescargas).0</FileVersion>
+    <InformationalVersion>$(VersionDescargas)</InformationalVersion>
+    <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
+  </PropertyGroup>
+</Project>

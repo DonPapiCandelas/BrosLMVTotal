@@ -1,5 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
+  <Import Project="..\descargas\VersionDescargas.props" />
+
   <!-- Contraparte de descargas-instalador. Mismo framework (net8.0-windows, self-contained en
        publicacion). -->
 
@@ -15,7 +17,6 @@
     <ApplicationIcon>app.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <NoWarn>CA1416</NoWarn>
-    <Version>3.4.0</Version>
   </PropertyGroup>
 
   <ItemGroup>

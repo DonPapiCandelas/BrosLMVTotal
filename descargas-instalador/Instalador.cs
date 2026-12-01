@@ -43,9 +43,16 @@ namespace BrosLMV.Descargas.Instalador
         public static readonly string CarpetaServicio = Path.Combine(CarpetaBase, "servicio");
         public const string NombreServicio = "BrosLMV Descargas";
 
-        public static string Ejecutar(string cadenaConexion, TimeSpan intervaloSolicitar)
+        public static string Ejecutar(string cadenaConexion, TimeSpan intervaloSolicitar) => Ejecutar(cadenaConexion, intervaloSolicitar, out _);
+
+        // ok = false cuando algo esencial no quedo (hoy: el servicio no esta corriendo); la pantalla
+        // final usa este valor y el texto devuelto, y nunca dice "Listo" si algo fallo.
+        public static string Ejecutar(string cadenaConexion, TimeSpan intervaloSolicitar, out bool ok)
         {
             var sb = new StringBuilder();
+            var fallos = new System.Collections.Generic.List<string>();   // lo esencial que fallo
+            var avisos = new System.Collections.Generic.List<string>();   // lo secundario que fallo
+            ok = true;
 
             string tmp = Path.Combine(Path.GetTempPath(), "BrosLMV_Descargas_pl_" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(tmp);
@@ -64,9 +71,10 @@ namespace BrosLMV.Descargas.Instalador
             CopyDirectory(Path.Combine(tmp, "servicio"), CarpetaServicio);
             sb.AppendLine("✓ Aplicación, motor y servicio actualizados en " + CarpetaBase);
 
-            // Mismo formato que Configuracion.cs (JSON simple, {"CadenaConexion": "..."}) -- para
-            // que la UI arranque ya conectada, sin volver a pedir la conexion en ConexionWindow.
-            string configJson = "{\n  \"CadenaConexion\": \"" + EscaparJson(cadenaConexion) + "\"\n}";
+            // Mismo formato que Configuracion.cs de la app (la cadena va CIFRADA con DPAPI de maquina,
+            // nunca en claro) -- para que la UI arranque ya conectada, sin volver a pedir la
+            // conexion en ConexionWindow.
+            string configJson = "{\n  \"CadenaConexionProtegida\": \"" + ProteccionConfig.Proteger(cadenaConexion) + "\"\n}";
             File.WriteAllText(Path.Combine(CarpetaUi, "config.json"), configJson);
             sb.AppendLine("✓ Conexión conservada/actualizada para la aplicación");
 
@@ -87,9 +95,19 @@ namespace BrosLMV.Descargas.Instalador
 
             string rutaServicioExe = Path.Combine(CarpetaServicio, "BrosLMV.Descargas.Servicio.exe");
             var (exitoServicio, errorServicio) = InstalarYArrancarServicio(rutaServicioExe);
-            sb.AppendLine(exitoServicio
-                ? "✓ Servicio de Windows \"" + NombreServicio + "\" instalado, arrancado y verificado (revisa/descarga cada 10 min, solicita cada " + TextoIntervalo(intervaloSolicitar) + ", verifica estatus ~diario -- todo sin ventanas visibles)"
-                : "⚠ No se pudo instalar/arrancar el servicio: " + errorServicio);
+            if (exitoServicio)
+                sb.AppendLine("✓ Servicio de Windows \"" + NombreServicio + "\" instalado, en ejecución (verificado), con inicio automático retrasado y reinicio automático ante fallos (revisa/descarga cada 10 min, solicita cada " + TextoIntervalo(intervaloSolicitar) + ", verifica estatus ~diario -- todo sin ventanas visibles)");
+            else
+            {
+                sb.AppendLine("✗ No se pudo instalar/arrancar el servicio: " + errorServicio);
+                fallos.Add("El servicio \"" + NombreServicio + "\" no quedó en ejecución: " + errorServicio);
+            }
+
+            // Vigilante: tarea programada cada 15 min (como SYSTEM) que reinicia el servicio si
+            // esta caido y deja el aviso en el Registro de eventos. Todo local, nada sale del equipo.
+            var (exitoVigilante, errorVigilante) = CrearTareaVigilante();
+            if (exitoVigilante) sb.AppendLine("✓ Vigilante del servicio programado (cada 15 min)");
+            else { sb.AppendLine("⚠ No se pudo crear el vigilante del servicio: " + errorVigilante); avisos.Add("Vigilante del servicio: " + errorVigilante); }
 
             string rutaUiExe = Path.Combine(CarpetaUi, "BrosLMV.DescargasUI.exe");
             try
@@ -101,12 +119,23 @@ namespace BrosLMV.Descargas.Instalador
             catch (Exception ex)
             {
                 sb.AppendLine("⚠ No se pudieron crear los accesos directos: " + ex.Message);
+                avisos.Add("Accesos directos: " + ex.Message);
             }
 
             try { Directory.Delete(tmp, true); } catch { }
 
             sb.AppendLine();
-            sb.AppendLine("Listo. Las descargas corren solas en segundo plano, sin necesidad de tener la aplicación abierta.");
+            if (fallos.Count > 0)
+            {
+                ok = false;
+                sb.AppendLine("LA INSTALACIÓN NO QUEDÓ COMPLETA. Las descargas automáticas NO están corriendo todavía.");
+                foreach (var f in fallos) sb.AppendLine("  - " + f);
+                sb.AppendLine("Revisa la bitácora (C:\\ProgramData\\BrosLMV\\Descargas\\logs) y el Visor de eventos; después vuelve a ejecutar este instalador.");
+            }
+            else if (avisos.Count > 0)
+                sb.AppendLine("Instalado, con avisos (arriba). Las descargas corren solas en segundo plano, sin necesidad de tener la aplicación abierta.");
+            else
+                sb.AppendLine("Listo. Las descargas corren solas en segundo plano, sin necesidad de tener la aplicación abierta.");
             return sb.ToString();
         }
 
@@ -129,24 +158,27 @@ namespace BrosLMV.Descargas.Instalador
         {
             // sc.exe es quisquilloso con los espacios: "binPath= valor" (un espacio exacto
             // despues del "=", pegado a la palabra) -- no es un descuido de formato.
-            string args = "create \"" + NombreServicio + "\" binPath= \"\\\"" + rutaExe + "\\\"\" " +
-                "start= auto DisplayName= \"BrosLMV Descargas (SAT)\"";
-            var (codigo, salida) = EjecutarSc(args);
-            if (codigo != 0) return (false, "sc create devolvio codigo " + codigo + ": " + salida);
+            // Inicio automatico RETRASADO: arranca despues de SQL Server y los demas servicios.
+            string rutaArg = "binPath= \"\\\"" + rutaExe + "\\\"\" start= delayed-auto DisplayName= \"BrosLMV Descargas (SAT)\"";
+            var (codigo, salida) = EjecutarSc("create \"" + NombreServicio + "\" " + rutaArg);
+            if (codigo == 1073 || codigo == 1072)
+            {
+                // Ya existe (o quedo marcado para borrarse): se reconfigura en lugar de crear.
+                (codigo, salida) = EjecutarSc("config \"" + NombreServicio + "\" " + rutaArg);
+            }
+            if (codigo != 0) return (false, "sc create devolvio codigo " + codigo + ": " + salida.Trim());
 
             EjecutarSc("description \"" + NombreServicio + "\" \"Descarga automatica de CFDI del SAT en segundo plano, sin ventanas visibles.\"");
-            // Reinicio automatico si el proceso truena (ej. SQL Server no disponible un rato).
-            EjecutarSc("failure \"" + NombreServicio + "\" reset= 86400 actions= restart/60000/restart/60000/restart/60000");
-            // Sin este flag, Windows solo reinicia el servicio si el proceso se CAE; si termina con un
-            // codigo de error de forma "limpia" (el host se detiene por una excepcion no controlada) se
-            // quedaba detenido para siempre. Con el flag tambien se reinicia en ese caso.
-            EjecutarSc("failureflag \"" + NombreServicio + "\" 1");
+            // Recuperacion siempre aplicada (instalacion nueva Y actualizacion).
+            var errorRecuperacion = ConfigurarRecuperacion();
+            if (errorRecuperacion != null) return (false, errorRecuperacion);
 
             try
             {
                 using var sc = new ServiceController(NombreServicio);
                 sc.Start();
-                sc.WaitForStatus(ServiceControllerStatus.Running, TimeSpan.FromSeconds(20));
+                // Hasta 30 s para llegar a Running.
+                sc.WaitForStatus(ServiceControllerStatus.Running, TimeSpan.FromSeconds(30));
                 // Que llegue a Running solo confirma que el proceso nació. Esperamos un momento
                 // y refrescamos para detectar de inmediato un servicio que muere al leer su
                 // configuración, en vez de declarar una actualización exitosa falsamente.
@@ -158,11 +190,43 @@ namespace BrosLMV.Descargas.Instalador
             }
             catch (Exception ex)
             {
-                return (false, "el servicio se creo pero no arranco: " + ex.Message);
+                return (false, "el servicio se creo pero no arranco en 30 s: " + ex.Message);
             }
         }
 
-        static (int codigo, string salida) EjecutarSc(string args)
+        // Reinicios que no se agotan: reset= 3600 (el contador de fallos se limpia cada hora) y la
+        // ultima accion se repite, asi que el servicio siempre vuelve a intentarlo. failureflag 1:
+        // tambien reinicia si el proceso termina con codigo de error "limpio" (excepcion del host).
+        public static string ConfigurarRecuperacion()
+        {
+            var (c1, s1) = EjecutarSc("failure \"" + NombreServicio + "\" reset= 3600 actions= restart/60000/restart/60000/restart/120000");
+            if (c1 != 0) return "sc failure devolvio codigo " + c1 + ": " + s1.Trim();
+            var (c2, s2) = EjecutarSc("failureflag \"" + NombreServicio + "\" 1");
+            if (c2 != 0) return "sc failureflag devolvio codigo " + c2 + ": " + s2.Trim();
+            return null;
+        }
+
+        public const string NombreTareaVigilante = "BrosLMV Descargas Vigilante";
+
+        static (bool exito, string error) CrearTareaVigilante()
+        {
+            try
+            {
+                string exe = Path.Combine(CarpetaCli, "BrosLMV.Descargas.exe");
+                var psi = new ProcessStartInfo("schtasks.exe",
+                    "/Create /TN \"" + NombreTareaVigilante + "\" /TR \"\\\"" + exe + "\\\" --vigilar\" /SC MINUTE /MO 15 /RU SYSTEM /RL HIGHEST /F")
+                {
+                    UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true
+                };
+                using var p = Process.Start(psi);
+                string salida = p.StandardOutput.ReadToEnd() + p.StandardError.ReadToEnd();
+                p.WaitForExit(20000);
+                return p.ExitCode == 0 ? (true, null) : (false, "schtasks devolvio codigo " + p.ExitCode + ": " + salida.Trim());
+            }
+            catch (Exception ex) { return (false, ex.Message); }
+        }
+
+static (int codigo, string salida) EjecutarSc(string args)
         {
             var psi = new ProcessStartInfo("sc.exe", args)
             {

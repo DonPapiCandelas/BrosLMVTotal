@@ -128,6 +128,25 @@ namespace BrosLMV.Descargas.Datos
             var rechazos = Contar(conn, "SELECT COUNT(*) FROM SolicitudDescarga WHERE RfcSolicitante=@r AND Estatus='Rechazada' AND FechaSolicitud > DATEADD(HOUR,-24,SYSUTCDATETIME())", empresa.RFC);
             if (rechazos > 0) Agregar(NivelSalud.Aviso, "Rechazos del SAT", rechazos + " solicitud(es) rechazada(s) en las ultimas 24 h (p. ej. 5002: parametros repetidos); se reintentan con el rango ensanchado.");
 
+            // 4b) Freno anti-rechazos: solicitudes en pausa porque el SAT rechazo muchas seguidas
+            foreach (var tipo in new[] { "Recibidos", "Emitidos" })
+                foreach (var tipoSol in new[] { "CFDI", "Metadata" })
+                {
+                    var (seguidos, ultimoRechazo) = BrosSatDb.ObtenerRachaDeRechazos(conn, empresa.RFC, tipo, tipoSol);
+                    var (activo, hastaUtc) = Cola.FrenoRechazos.Evaluar(seguidos, ultimoRechazo, DateTime.UtcNow);
+                    if (activo)
+                        Agregar(NivelSalud.Aviso, "Freno de rechazos", tipo + " / " + tipoSol + ": " + seguidos + " rechazos seguidos del SAT; las solicitudes de este tipo estan en pausa hasta las " +
+                            hastaUtc.Value.ToLocalTime().ToString("HH:mm") + " y se retoman solas.");
+                }
+
+            // 4c) XML que el SAT entrego pero que no se pudieron guardar (fallo local): se reprocesan solos desde el ZIP guardado
+            var porReprocesar = Contar(conn, @"SELECT COUNT(*) FROM SolicitudDescargaPaquete p JOIN SolicitudDescarga s ON s.SolicitudDescargaID=p.SolicitudDescargaID
+                WHERE s.RfcSolicitante=@r AND p.ProcesoPendiente=1", empresa.RFC);
+            if (porReprocesar > 0) Agregar(NivelSalud.Aviso, "XML sin guardar", porReprocesar + " paquete(s) del SAT tienen XML que no se pudieron guardar todavia; se reintentan solos desde el ZIP guardado (ver la bitacora).");
+            var abandonados = Contar(conn, @"SELECT COUNT(*) FROM SolicitudDescargaPaquete p JOIN SolicitudDescarga s ON s.SolicitudDescargaID=p.SolicitudDescargaID
+                WHERE s.RfcSolicitante=@r AND p.ProcesoPendiente=0 AND p.ProcesoError IS NOT NULL AND s.FechaSolicitud > DATEADD(DAY,-30,SYSUTCDATETIME())", empresa.RFC);
+            if (abandonados > 0) Agregar(NivelSalud.Critico, "XML sin guardar", abandonados + " paquete(s) del SAT traen XML que no se pudieron guardar tras varios intentos (detalle en ProcesoError de SolicitudDescargaPaquete); el rango se vuelve a pedir.");
+
             // 5) Verificacion contra Metadata: lo que el SAT dice que existe vs lo que tenemos
             var hayMetadata = Contar(conn, "SELECT COUNT(*) FROM CfdiMetadata WHERE RFCReceptor=@r OR RFCEmisor=@r", empresa.RFC) > 0;
             if (!hayMetadata)

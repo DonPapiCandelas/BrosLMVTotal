@@ -47,13 +47,27 @@ namespace BrosLMV.Descargas.Datos
 
         // Empresa.ComercialConexionSql se guarda como Base64(Cifrar(cadena)) desde 2026-08-19
         // (antes se guardaba la cadena de conexion en texto plano -- incluia usuario/contraseña
-        // SQL sin cifrar). Con fallback a texto plano para no romper el unico valor de prueba
-        // que ya existia en la BD antes de este cambio.
+        // SQL sin cifrar). Ya no hay fallback a texto plano (ver abajo).
         public static string DescifrarConexionSql(string valorAlmacenado)
         {
             if (string.IsNullOrWhiteSpace(valorAlmacenado)) return null;
-            try { return Descifrar(Convert.FromBase64String(valorAlmacenado)); }
-            catch { return valorAlmacenado; }
+            // Si no se puede descifrar NO se devuelve el valor almacenado como si fuera la cadena
+            // (antes se hacia: ocultaba el problema y mandaba basura a SQL). Falla con mensaje claro.
+            byte[] bytes;
+            try { bytes = Convert.FromBase64String(valorAlmacenado); }
+            catch (FormatException)
+            {
+                // Instalaciones de antes del 2026-08-19 la guardaron en texto plano: si parece una cadena de conexion se usa tal cual
+                // (no se rompe a quien ya funcionaba; se vuelve a cifrar al guardar la empresa). Cualquier otra cosa es un error claro.
+                if (valorAlmacenado.Contains("=") && valorAlmacenado.Contains(";")) return valorAlmacenado;
+                throw new InvalidOperationException("La conexion a Comercial guardada en la empresa esta danada. Vuelve a capturarla en la ficha de la empresa.");
+            }
+            try { return Descifrar(bytes); }
+            catch (CryptographicException ex)
+            {
+                throw new InvalidOperationException("No se pudo descifrar la conexion a Comercial guardada en la empresa: se cifro en otro equipo, se restauro de un respaldo de otra maquina o esta danada. " +
+                    "Vuelve a capturar la conexion a Comercial en la ficha de la empresa.", ex);
+            }
         }
     }
 }

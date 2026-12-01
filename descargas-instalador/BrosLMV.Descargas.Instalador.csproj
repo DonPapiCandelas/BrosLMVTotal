@@ -1,5 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
+  <Import Project="..\descargas\VersionDescargas.props" />
+
   <!--
     Instalador de BrosLMV.Descargas. Mismo lenguaje visual que instaladores\Empresas (header
     navy con logo, botones Primary/Ghost, bienvenida -> progreso) pero en net8.0-windows (no
@@ -26,13 +28,13 @@
     <ApplicationIcon>app.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <NoWarn>CA1416</NoWarn>
-    <!-- Respaldo si se compila fuera del script de empaquetado. -->
-    <Version>3.4.0</Version>
   </PropertyGroup>
 
   <ItemGroup>
     <PackageReference Include="Microsoft.Data.SqlClient" Version="5.2.2" />
     <PackageReference Include="System.ServiceProcess.ServiceController" Version="8.0.1" />
+    <!-- DPAPI (ProteccionConfig en ConfigServicio.cs) para no dejar la contrasena SQL en claro. -->
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="8.0.0" />
   </ItemGroup>
 
   <ItemGroup>

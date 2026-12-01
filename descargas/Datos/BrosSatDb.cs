@@ -20,6 +20,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using BrosLMV.Descargas.Cola;
 using Microsoft.Data.SqlClient;
 
 namespace BrosLMV.Descargas.Datos
@@ -198,6 +199,7 @@ namespace BrosLMV.Descargas.Datos
         public string Estatus;
         public string TipoSolicitud; // CFDI / Metadata -- el worker decide si parsea XML o solo guarda el TXT
         public string Tipo; // Recibidos / Emitidos -- para elegir la subcarpeta en OrganizadorArchivos
+        public string Origen; // Manual / Automatica / Faltantes / Barrido / ...
     }
 
     internal static class BrosSatDb
@@ -215,9 +217,9 @@ namespace BrosLMV.Descargas.Datos
         public static List<SolicitudPendiente> ObtenerSolicitudesPendientes(SqlConnection conn, string rfcFiltro = null)
         {
             string sql = @"
-SELECT DISTINCT s.SolicitudDescargaID, s.IdSolicitud, s.RfcSolicitante, s.Estatus, s.TipoSolicitud, s.Tipo
+SELECT DISTINCT s.SolicitudDescargaID, s.IdSolicitud, s.RfcSolicitante, s.Estatus, s.TipoSolicitud, s.Tipo, s.Origen
 FROM SolicitudDescarga s
-LEFT JOIN SolicitudDescargaPaquete p ON p.SolicitudDescargaID = s.SolicitudDescargaID AND (p.VecesDescargado = 0 OR (p.VecesDescargado < 2 AND p.UltimoError IS NOT NULL))
+LEFT JOIN SolicitudDescargaPaquete p ON p.SolicitudDescargaID = s.SolicitudDescargaID AND (p.VecesDescargado = 0 OR (p.VecesDescargado < 2 AND p.UltimoError IS NOT NULL) OR p.ProcesoPendiente = 1)
 WHERE (s.Estatus IN ('Aceptada', 'EnProceso') OR p.SolicitudDescargaPaqueteID IS NOT NULL)
   AND (@RfcFiltro IS NULL OR s.RfcSolicitante = @RfcFiltro);";
 
@@ -236,7 +238,8 @@ WHERE (s.Estatus IN ('Aceptada', 'EnProceso') OR p.SolicitudDescargaPaqueteID IS
                             RfcSolicitante = reader.GetString(2),
                             Estatus = reader.GetString(3),
                             TipoSolicitud = reader.GetString(4),
-                            Tipo = reader.GetString(5)
+                            Tipo = reader.GetString(5),
+                            Origen = reader.IsDBNull(6) ? null : reader.GetString(6)
                         });
                     }
                 }
@@ -273,7 +276,7 @@ IF @SolID IS NOT NULL AND NOT EXISTS (SELECT 1 FROM SolicitudDescargaPaquete WHE
 SELECT p.IdPaquete
 FROM SolicitudDescargaPaquete p
 JOIN SolicitudDescarga s ON s.SolicitudDescargaID = p.SolicitudDescargaID
-WHERE s.IdSolicitud = @IdSolicitud AND (p.VecesDescargado = 0 OR (p.VecesDescargado < 2 AND p.UltimoError IS NOT NULL));";
+WHERE s.IdSolicitud = @IdSolicitud AND (p.VecesDescargado = 0 OR (p.VecesDescargado < 2 AND p.UltimoError IS NOT NULL) OR p.ProcesoPendiente = 1);";
 
             var resultado = new List<string>();
             using (var cmd = new SqlCommand(sql, conn))
@@ -283,6 +286,98 @@ WHERE s.IdSolicitud = @IdSolicitud AND (p.VecesDescargado = 0 OR (p.VecesDescarg
                     while (reader.Read()) resultado.Add(reader.GetString(0));
             }
             return resultado;
+        }
+
+        // Ruta guardada de un CFDI por UUID: (existe en la base, ruta o null).
+        public static (bool Existe, string Ruta) ObtenerRutaXml(SqlConnection conn, Guid uuid)
+        {
+            using (var cmd = new SqlCommand("SELECT RutaArchivoXml FROM CfdiRecibido WHERE UUID = @u", conn))
+            {
+                cmd.Parameters.AddWithValue("@u", uuid);
+                var r = cmd.ExecuteScalar();
+                return r == null ? (false, null) : (true, r == DBNull.Value ? null : (string)r);
+            }
+        }
+
+        public static void ActualizarRutaXml(SqlConnection conn, Guid uuid, string ruta)
+        {
+            using (var cmd = new SqlCommand("UPDATE CfdiRecibido SET RutaArchivoXml = @r WHERE UUID = @u", conn))
+            {
+                cmd.Parameters.AddWithValue("@u", uuid);
+                cmd.Parameters.AddWithValue("@r", ruta);
+                cmd.ExecuteNonQuery();
+            }
+        }
+
+        // Todas las rutas y UUID que la base ya conoce (para detectar XML en disco que no estan en la base).
+        public static (HashSet<string> Rutas, HashSet<Guid> Uuids) ObtenerRutasYUuidsConocidos(SqlConnection conn)
+        {
+            var rutas = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var uuids = new HashSet<Guid>();
+            using (var cmd = new SqlCommand("SELECT UUID, RutaArchivoXml FROM CfdiRecibido", conn) { CommandTimeout = 120 })
+            using (var r = cmd.ExecuteReader())
+                while (r.Read())
+                {
+                    uuids.Add(r.GetGuid(0));
+                    if (!r.IsDBNull(1)) { try { rutas.Add(System.IO.Path.GetFullPath(r.GetString(1))); } catch { } }
+                }
+            return (rutas, uuids);
+        }
+        // Estado de proceso local de un paquete: (pendiente, intentos). Pendiente = el SAT ya lo entrego pero algun XML
+        // no se pudo guardar y hay que reprocesar el ZIP guardado (sin pedirlo otra vez al SAT).
+        public static (bool Pendiente, int Intentos, int Veces) ObtenerProcesoPaquete(SqlConnection conn, string idSolicitud, string idPaquete)
+        {
+            const string sql = @"
+SELECT p.ProcesoPendiente, p.ProcesoIntentos, p.VecesDescargado
+FROM SolicitudDescargaPaquete p
+JOIN SolicitudDescarga s ON s.SolicitudDescargaID = p.SolicitudDescargaID
+WHERE s.IdSolicitud = @IdSolicitud AND p.IdPaquete = @IdPaquete;";
+            using (var cmd = new SqlCommand(sql, conn))
+            {
+                cmd.Parameters.AddWithValue("@IdSolicitud", idSolicitud);
+                cmd.Parameters.AddWithValue("@IdPaquete", idPaquete);
+                using (var r = cmd.ExecuteReader())
+                    return r.Read() ? (r.GetBoolean(0), r.GetInt32(1), r.GetInt32(2)) : (false, 0, 0);
+            }
+        }
+
+        // Anota el resultado de procesar un paquete: pendiente=true deja el paquete para reprocesarlo (con el detalle de lo
+        // que fallo); pendiente=false con error=null lo da por bien procesado. NO toca VecesDescargado.
+        public static void MarcarProcesoPaquete(SqlConnection conn, string idSolicitud, string idPaquete, bool pendiente, string error, bool sumarIntento)
+        {
+            const string sql = @"
+UPDATE p SET ProcesoPendiente = @Pendiente, ProcesoError = @Error,
+    ProcesoIntentos = CASE WHEN @Error IS NULL THEN 0 WHEN @Sumar = 1 THEN ProcesoIntentos + 1 ELSE ProcesoIntentos END
+FROM SolicitudDescargaPaquete p
+JOIN SolicitudDescarga s ON s.SolicitudDescargaID = p.SolicitudDescargaID
+WHERE s.IdSolicitud = @IdSolicitud AND p.IdPaquete = @IdPaquete;";
+            using (var cmd = new SqlCommand(sql, conn))
+            {
+                cmd.Parameters.AddWithValue("@IdSolicitud", idSolicitud);
+                cmd.Parameters.AddWithValue("@IdPaquete", idPaquete);
+                cmd.Parameters.AddWithValue("@Pendiente", pendiente);
+                cmd.Parameters.AddWithValue("@Error", (object)Recortar(error, 1000) ?? DBNull.Value);
+                cmd.Parameters.AddWithValue("@Sumar", sumarIntento);
+                cmd.ExecuteNonQuery();
+            }
+        }
+
+        // El ZIP guardado en disco ya no sirve (se perdio o esta danado): se marca el paquete con error para que se pida
+        // de nuevo al SAT mientras le queden descargas (VecesDescargado < 2). No suma descargas.
+        public static void MarcarPaqueteParaRedescarga(SqlConnection conn, string idSolicitud, string idPaquete, string error)
+        {
+            const string sql = @"
+UPDATE p SET UltimoError = @Error, ProcesoPendiente = 0
+FROM SolicitudDescargaPaquete p
+JOIN SolicitudDescarga s ON s.SolicitudDescargaID = p.SolicitudDescargaID
+WHERE s.IdSolicitud = @IdSolicitud AND p.IdPaquete = @IdPaquete;";
+            using (var cmd = new SqlCommand(sql, conn))
+            {
+                cmd.Parameters.AddWithValue("@IdSolicitud", idSolicitud);
+                cmd.Parameters.AddWithValue("@IdPaquete", idPaquete);
+                cmd.Parameters.AddWithValue("@Error", (object)Recortar(error, 500) ?? DBNull.Value);
+                cmd.ExecuteNonQuery();
+            }
         }
 
         public static int RegistrarSolicitud(SqlConnection conn, string idSolicitud, string rfcSolicitante,
@@ -482,7 +577,9 @@ IF @SolID IS NULL RETURN;
 
 IF EXISTS (SELECT 1 FROM SolicitudDescargaPaquete WHERE SolicitudDescargaID = @SolID AND IdPaquete = @IdPaquete)
     UPDATE SolicitudDescargaPaquete
-    SET VecesDescargado = VecesDescargado + 1, FechaUltimaDescarga = SYSUTCDATETIME(), UltimoError = @Error
+    SET VecesDescargado = VecesDescargado + 1, FechaUltimaDescarga = SYSUTCDATETIME(), UltimoError = @Error,
+        ProcesoPendiente = CASE WHEN @Error IS NULL THEN 0 ELSE ProcesoPendiente END,
+        ProcesoError = CASE WHEN @Error IS NULL THEN NULL ELSE ProcesoError END
     WHERE SolicitudDescargaID = @SolID AND IdPaquete = @IdPaquete;
 ELSE
     INSERT INTO SolicitudDescargaPaquete (SolicitudDescargaID, IdPaquete, VecesDescargado, FechaUltimaDescarga, UltimoError)
@@ -949,7 +1046,9 @@ WHERE s.RfcSolicitante = @Rfc AND s.TipoSolicitud = @Tipo AND s.Tipo = @TipoRecE
              SELECT 1 FROM SolicitudDescargaPaquete p
              WHERE p.SolicitudDescargaID = s.SolicitudDescargaID
                AND ((p.VecesDescargado >= 2 AND p.UltimoError IS NOT NULL)
-                 OR (p.VecesDescargado = 0 AND s.FechaUltimaVerificacion < DATEADD(HOUR, -72, SYSUTCDATETIME())))))
+                 OR (p.VecesDescargado = 0 AND s.FechaUltimaVerificacion < DATEADD(HOUR, -72, SYSUTCDATETIME()))
+                 -- paquete que el SAT entrego pero del que no se pudieron guardar todos los XML y ya se agotaron los reintentos locales
+                 OR (p.ProcesoError IS NOT NULL AND p.ProcesoPendiente = 0))))
       );";
 
             var rangos = new List<(DateTime, DateTime)>();
@@ -960,9 +1059,17 @@ WHERE s.RfcSolicitante = @Rfc AND s.TipoSolicitud = @Tipo AND s.Tipo = @TipoRecE
                 cmd.Parameters.AddWithValue("@TipoRecEmi", tipo);
                 cmd.Parameters.AddWithValue("@DiasEspera", diasEspera);
                 using (var reader = cmd.ExecuteReader())
-                    while (reader.Read()) rangos.Add((reader.GetDateTime(0), reader.GetDateTime(1)));
+                    while (reader.Read()) AgregarDiasCompletos(rangos, reader.GetDateTime(0), reader.GetDateTime(1));
             }
             return rangos;
+        }
+
+        // Un rango solo "cubre" los dias que abarca COMPLETOS (ver Huecos.DiasCompletos): una variante con el inicio un
+        // segundo antes (23:59:59 del dia anterior) no debe dar por cubierto ese dia anterior.
+        private static void AgregarDiasCompletos(List<(DateTime Desde, DateTime Hasta)> rangos, DateTime desde, DateTime hasta)
+        {
+            var dias = Huecos.DiasCompletos(desde, hasta);
+            if (dias.HasValue) rangos.Add(dias.Value);
         }
 
         // Rangos que el SAT rechazo de inmediato en las ultimas 'horas' horas (1 h si fue 5002, que se
@@ -982,9 +1089,130 @@ WHERE RfcSolicitante = @Rfc AND TipoSolicitud = @Tipo AND Tipo = @TipoRecEmi
                 cmd.Parameters.AddWithValue("@TipoRecEmi", tipo);
                 cmd.Parameters.AddWithValue("@Horas", horas);
                 using (var reader = cmd.ExecuteReader())
-                    while (reader.Read()) rangos.Add((reader.GetDateTime(0), reader.GetDateTime(1)));
+                    while (reader.Read()) AgregarDiasCompletos(rangos, reader.GetDateTime(0), reader.GetDateTime(1));
             }
             return rangos;
+        }
+
+        // Variantes (FechaInicial, FechaFinal) ya enviadas al SAT para este RFC/direccion/tipo y que caen cerca de
+        // [desde, hasta] (hasta 24 h de diferencia en cada extremo): sirven para que DesfaseSolicitud nunca repita una.
+        // Cuentan las aceptadas y las rechazadas por el SAT (el SAT las recuerda por igual); no cuentan los intentos
+        // que nunca llegaron al SAT (error de red/HTTP, sin CodEstatus).
+        public static List<(DateTime Desde, DateTime Hasta)> ObtenerVariantesUsadas(SqlConnection conn, string rfc, string tipoSolicitud, string tipo, DateTime desde, DateTime hasta)
+        {
+            const string sql = @"
+SELECT FechaInicial, FechaFinal FROM SolicitudDescarga
+WHERE RfcSolicitante = @Rfc AND TipoSolicitud = @Tipo AND Tipo = @TipoRecEmi
+  AND FechaInicial BETWEEN DATEADD(HOUR, -24, @Desde) AND DATEADD(HOUR, 24, @Desde)
+  AND FechaFinal BETWEEN DATEADD(HOUR, -24, @Hasta) AND DATEADD(HOUR, 24, @Hasta)
+  AND NOT (Estatus = 'Rechazada' AND UltimoCodEstatus IS NULL);";
+            var lista = new List<(DateTime, DateTime)>();
+            using (var cmd = new SqlCommand(sql, conn))
+            {
+                cmd.Parameters.AddWithValue("@Rfc", rfc);
+                cmd.Parameters.AddWithValue("@Tipo", tipoSolicitud);
+                cmd.Parameters.AddWithValue("@TipoRecEmi", tipo);
+                cmd.Parameters.AddWithValue("@Desde", desde);
+                cmd.Parameters.AddWithValue("@Hasta", hasta);
+                using (var reader = cmd.ExecuteReader())
+                    while (reader.Read()) lista.Add((reader.GetDateTime(0), reader.GetDateTime(1)));
+            }
+            return lista;
+        }
+
+        // Freno anti-rechazos: cuantos rechazos del SAT (que de verdad contesto, con CodEstatus) van SEGUIDOS para este
+        // RFC/direccion/tipo de solicitud, y cuando fue el ultimo (UTC). Un intento aceptado (u otro estatus) corta la racha.
+        public static (int Consecutivos, DateTime? UltimoRechazoUtc) ObtenerRachaDeRechazos(SqlConnection conn, string rfc, string tipo, string tipoSolicitud)
+        {
+            const string sql = @"
+SELECT TOP 40 Estatus, UltimoCodEstatus, FechaSolicitud FROM SolicitudDescarga
+WHERE RfcSolicitante = @Rfc AND Tipo = @TipoRecEmi AND TipoSolicitud = @TipoSolicitud
+ORDER BY FechaSolicitud DESC, SolicitudDescargaID DESC;";
+            int seguidos = 0; DateTime? ultimo = null;
+            using (var cmd = new SqlCommand(sql, conn))
+            {
+                cmd.Parameters.AddWithValue("@Rfc", rfc);
+                cmd.Parameters.AddWithValue("@TipoRecEmi", tipo);
+                cmd.Parameters.AddWithValue("@TipoSolicitud", tipoSolicitud);
+                using (var r = cmd.ExecuteReader())
+                    while (r.Read())
+                    {
+                        if (r.GetString(0) != "Rechazada") break;
+                        if (r.IsDBNull(1)) continue; // sin respuesta del SAT (red): no cuenta ni corta la racha
+                        seguidos++;
+                        if (ultimo == null) ultimo = DateTime.SpecifyKind(r.GetDateTime(2), DateTimeKind.Utc);
+                    }
+            }
+            return (seguidos, ultimo);
+        }
+
+        // Valor de texto de una clave de ServicioEstado (ver GuardarEstado/LeerEstado, que solo exponen la fecha).
+        public static string LeerEstadoTexto(SqlConnection conn, string clave)
+        {
+            using (var cmd = new SqlCommand("SELECT Valor FROM ServicioEstado WHERE Clave=@c", conn))
+            {
+                cmd.Parameters.AddWithValue("@c", clave);
+                var r = cmd.ExecuteScalar();
+                return r == null || r == DBNull.Value ? null : (string)r;
+            }
+        }
+
+        // ---- ADD: XML que CONTPAQi rechazo (para no reintentarlos cada pasada) ----
+        public static Dictionary<Guid, (DateTime? ArchivoFecha, long? ArchivoTamano, DateTime UltimoIntento)> ObtenerAddRechazadas(SqlConnection conn, string guidDsl)
+        {
+            var d = new Dictionary<Guid, (DateTime?, long?, DateTime)>();
+            using (var cmd = new SqlCommand("SELECT UUID, ArchivoFecha, ArchivoTamano, UltimoIntento FROM AddCargaRechazada WHERE GuidDsl=@g", conn))
+            {
+                cmd.Parameters.AddWithValue("@g", guidDsl);
+                using (var r = cmd.ExecuteReader())
+                    while (r.Read())
+                        d[r.GetGuid(0)] = (r.IsDBNull(1) ? (DateTime?)null : r.GetDateTime(1), r.IsDBNull(2) ? (long?)null : r.GetInt64(2),
+                            DateTime.SpecifyKind(r.GetDateTime(3), DateTimeKind.Utc));
+            }
+            return d;
+        }
+
+        public static void RegistrarAddRechazada(SqlConnection conn, string guidDsl, Guid uuid, DateTime? archivoFecha, long? archivoTamano)
+        {
+            const string sql = @"
+UPDATE AddCargaRechazada SET ArchivoFecha=@f, ArchivoTamano=@t, Intentos=Intentos+1, UltimoIntento=SYSUTCDATETIME() WHERE GuidDsl=@g AND UUID=@u;
+IF @@ROWCOUNT = 0 INSERT INTO AddCargaRechazada (GuidDsl, UUID, ArchivoFecha, ArchivoTamano) VALUES (@g, @u, @f, @t);";
+            using (var cmd = new SqlCommand(sql, conn))
+            {
+                cmd.Parameters.AddWithValue("@g", guidDsl);
+                cmd.Parameters.AddWithValue("@u", uuid);
+                cmd.Parameters.AddWithValue("@f", (object)archivoFecha ?? DBNull.Value);
+                cmd.Parameters.AddWithValue("@t", (object)archivoTamano ?? DBNull.Value);
+                cmd.ExecuteNonQuery();
+            }
+        }
+
+        public static void QuitarAddRechazadas(SqlConnection conn, string guidDsl, IEnumerable<Guid> uuids)
+        {
+            foreach (var u in uuids)
+                using (var cmd = new SqlCommand("DELETE FROM AddCargaRechazada WHERE GuidDsl=@g AND UUID=@u", conn))
+                { cmd.Parameters.AddWithValue("@g", guidDsl); cmd.Parameters.AddWithValue("@u", u); cmd.ExecuteNonQuery(); }
+        }
+
+        // Sello barato de lo descargado de una empresa: sirve para saber si hay XML nuevos sin recorrerlos todos.
+        public static string ObtenerSelloCfdi(SqlConnection conn, string rfc)
+        {
+            using (var cmd = new SqlCommand("SELECT COUNT(*), ISNULL(MAX(CfdiID),0) FROM CfdiRecibido WHERE (RFCReceptor=@r OR RFCEmisor=@r) AND RutaArchivoXml IS NOT NULL AND Archivado=0", conn))
+            {
+                cmd.Parameters.AddWithValue("@r", rfc);
+                using (var l = cmd.ExecuteReader()) { l.Read(); return l.GetInt32(0) + "|" + l.GetInt32(1); }
+            }
+        }
+
+        // Cuantos de estos UUID el SAT los reporta como vigentes en Metadata (o sea: sabiamos que existian). Sirve para
+        // anotar cuando por fin llegan CFDI que antes estaban en la lista de faltantes.
+        public static int ContarUuidsEnMetadataVigente(SqlConnection conn, IEnumerable<Guid> uuids)
+        {
+            int n = 0;
+            foreach (var u in uuids)
+                using (var cmd = new SqlCommand("SELECT COUNT(*) FROM CfdiMetadata WHERE UUID=@u AND EstatusSat='Vigente'", conn))
+                { cmd.Parameters.AddWithValue("@u", u); n += (int)cmd.ExecuteScalar(); }
+            return n;
         }
 
         // Cuantas veces ya se pidio EXACTAMENTE este rango (cualquier resultado, rechazos incluidos).

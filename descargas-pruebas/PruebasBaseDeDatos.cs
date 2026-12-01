@@ -264,7 +264,7 @@ INSERT INTO docDocument VALUES (900, 4, 'F', 123, 116.00);");
                     { cmd.Parameters.AddWithValue("@u", u.ToString().ToUpper()); cmd.Parameters.AddWithValue("@d", u == vinculado ? 900 : 0); cmd.ExecuteNonQuery(); }
             }
 
-            var empresa = new EmpresaFila { RFC = BaseDesechable.Rfc, Nombre = "Prueba", Activa = true, ComercialConexionSql = cadenaComercial };
+            var empresa = new EmpresaFila { RFC = BaseDesechable.Rfc, Nombre = "Prueba", Activa = true, ComercialConexionSql = Convert.ToBase64String(DpapiHelper.Cifrar(cadenaComercial)) };
             int marcados = await ComercialSync.PropagarCancelacionesAsync(_bd.Conn, empresa);
             Assert.True(marcados >= 2);
 
@@ -308,6 +308,20 @@ INSERT INTO docDocument VALUES (900, 4, 'F', 123, 116.00);");
             Assert.Equal(1, fila.Descargados);
             Assert.Equal(1, fila.Faltan);
             Assert.Equal("Faltan 1", fila.Estado);
+        }
+
+        [Fact]
+        public void FaltantesPorMes_UsaElMesDeEmisionYSumaRecibidosYEmitidos()
+        {
+            var filas = new List<ConciliacionFila>
+            {
+                new ConciliacionFila { Anio = 2026, Mes = 9, Tipo = "Recibidos", Faltan = 10 },
+                new ConciliacionFila { Anio = 2026, Mes = 9, Tipo = "Emitidos", Faltan = 4 },
+                new ConciliacionFila { Anio = 2026, Mes = 10, Tipo = "Recibidos", Faltan = 0 },
+                new ConciliacionFila { Anio = 2025, Mes = 12, Tipo = "Recibidos", Faltan = 1 },
+            };
+            var r = Conciliacion.FaltantesPorMes(filas);
+            Assert.Equal(new[] { (2025, 12, 1), (2026, 9, 14) }, r.ToArray());   // septiembre, no octubre; octubre sin faltantes no aparece
         }
 
         [Fact]

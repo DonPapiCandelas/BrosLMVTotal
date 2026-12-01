@@ -58,10 +58,10 @@ Compress-Archive -Path $plCli, $plUi, $plSvc -DestinationPath $zip -Force
 $zipMb = [math]::Round((Get-Item $zip).Length / 1MB, 1)
 Write-Host "   payload.zip: $zipMb MB" -ForegroundColor DarkCyan
 
-# La version se toma del propio instalador (unico <Version> fijo en este par de proyectos, no
-# hay un "addon" separado del que heredarla como en generar_exes.ps1).
-$version = ([xml](Get-Content (Join-Path $pInst "BrosLMV.Descargas.Instalador.csproj"))).Project.PropertyGroup.Version | Select-Object -First 1
-if (-not $version) { $version = "1.0.0" }
+# La version del producto sale de UNA sola fuente: descargas\VersionDescargas.props (la importan
+# los 5 proyectos de descargas*; ahi se sube de version).
+$version = ([xml](Get-Content (Join-Path $cli "VersionDescargas.props"))).Project.PropertyGroup.VersionDescargas | Select-Object -First 1
+if (-not $version) { Write-Host "ERROR: no se encontro VersionDescargas en descargas\VersionDescargas.props" -ForegroundColor Red; exit 1 }
 Write-Host "   Version: $version" -ForegroundColor DarkCyan
 
 Remove-Item (Join-Path $dist "BrosLMV-Descargas-Instalador*.exe"), (Join-Path $dist "BrosLMV-Descargas-Desinstalador*.exe") -Force -ErrorAction SilentlyContinue

@@ -54,6 +54,7 @@ namespace BrosLMV.Descargas.Cola
         public int Cargados;
         public int YaEstaban;
         public int NoSeCargaron;
+        public int RechazadosEnEspera;   // rechazados por CONTPAQi en una pasada anterior y que no se reintentan todavia (solo en modo automatico)
         public int SinArchivo;
         public string Error;
         public bool Exito => string.IsNullOrEmpty(Error);
@@ -126,14 +127,14 @@ namespace BrosLMV.Descargas.Cola
         }
 
         // Carga al ADD todo lo descargado de esta empresa que aun no este alli. Idempotente.
-        public static async Task<ResultadoContabilidad> CargarAsync(SqlConnection conn, string rfc, ContabilidadConfig cfg, Action<string> progreso = null, int maximo = 0, ICollection<Guid> soloUuids = null)
+        public static async Task<ResultadoContabilidad> CargarAsync(SqlConnection conn, string rfc, ContabilidadConfig cfg, Action<string> progreso = null, int maximo = 0, ICollection<Guid> soloUuids = null, bool automatico = false)
         {
             var r = new ResultadoContabilidad();
             try
             {
                 var emp = BuscarEmpresa(conn, cfg.BaseDatos);
                 if (emp == null) { r.Error = "No se encontró la empresa de Contabilidad «" + cfg.BaseDatos + "»."; return r; }
-                return await CargarEnAsync(conn, rfc, emp, cfg.Usuario, DescifrarClave(cfg), progreso, maximo, soloUuids, true).ConfigureAwait(false);
+                return await CargarEnAsync(conn, rfc, emp, cfg.Usuario, DescifrarClave(cfg), progreso, maximo, soloUuids, true, automatico).ConfigureAwait(false);
             }
             catch (Exception ex) { r.Error = ex.Message; }
             return r;
@@ -141,8 +142,13 @@ namespace BrosLMV.Descargas.Cola
 
         // Nucleo de la carga: sirve igual para el ADD de Contabilidad y el de Comercial Premium (mismo esquema, mismo servicio SACI).
         // marcarContabilidad: solo para Contabilidad (la bandera FechaCargadoContabilidad no aplica a Premium).
+        // automatico: lo llama el servicio / "Revisar pendientes" cada pasada (~10 min). En ese modo:
+        //  - si no hay XML nuevos desde la ultima revision completa (sello COUNT|MAX(CfdiID)) y esa revision fue hace menos de 24 h,
+        //    no se recorre nada (ni se consulta el ADD);
+        //  - los XML que CONTPAQi rechazo (AddCargaRechazada) no se reintentan salvo que el archivo cambie (fecha/tamano) o pase un dia.
+        // Con automatico=false (boton del usuario) se reintenta todo.
         internal static async Task<ResultadoContabilidad> CargarEnAsync(SqlConnection conn, string rfc, EmpresaContabilidadInfo emp, string usuario, string clave,
-            Action<string> progreso, int maximo, ICollection<Guid> soloUuids, bool marcarContabilidad)
+            Action<string> progreso, int maximo, ICollection<Guid> soloUuids, bool marcarContabilidad, bool automatico = false)
         {
             var r = new ResultadoContabilidad();
             try
@@ -150,8 +156,19 @@ namespace BrosLMV.Descargas.Cola
                 if (!string.Equals(emp.Rfc, rfc, StringComparison.OrdinalIgnoreCase))
                 { r.Error = "El RFC de la empresa (" + emp.Rfc + ") no coincide con el de Descargas (" + rfc + ")."; return r; }
 
+                bool pasadaCompleta = soloUuids == null && maximo == 0;
+                string claveSello = "AddSello|" + emp.GuidDsl;
+                string sello = pasadaCompleta ? BrosSatDb.ObtenerSelloCfdi(conn, rfc) : null;
+                if (automatico && pasadaCompleta)
+                {
+                    var fechaSello = BrosSatDb.LeerEstado(conn, claveSello);
+                    if (fechaSello.HasValue && (DateTime.UtcNow - fechaSello.Value).TotalHours < 24 && BrosSatDb.LeerEstadoTexto(conn, claveSello) == sello)
+                        return r; // nada nuevo desde la ultima revision completa
+                }
+
                 var enAdd = UuidsEnAdd(conn, emp);
                 var cfdis = BrosSatDb.ObtenerCfdiConArchivo(conn, rfc);
+                var rechazadas = BrosSatDb.ObtenerAddRechazadas(conn, emp.GuidDsl);
                 var porCargar = new List<(Guid uuid, string ruta, bool emitido)>();
                 var yaCargados = new List<Guid>();
                 foreach (var (uuid, ruta, emitido) in cfdis)
@@ -159,25 +176,61 @@ namespace BrosLMV.Descargas.Cola
                     if (soloUuids != null && !soloUuids.Contains(uuid)) continue;
                     if (enAdd.Contains(uuid.ToString().ToUpperInvariant())) { r.YaEstaban++; yaCargados.Add(uuid); continue; }
                     if (!File.Exists(ruta)) { r.SinArchivo++; continue; }
+                    if (automatico && rechazadas.TryGetValue(uuid, out var rz))
+                    {
+                        var (fecha, tamano) = HuellaArchivo(ruta);
+                        bool mismoArchivo = rz.ArchivoFecha.HasValue && rz.ArchivoTamano.HasValue
+                            && SinFraccion(rz.ArchivoFecha.Value) == fecha && rz.ArchivoTamano.Value == tamano;
+                        if (mismoArchivo && (DateTime.UtcNow - rz.UltimoIntento).TotalHours < 24) { r.RechazadosEnEspera++; continue; }
+                    }
                     porCargar.Add((uuid, ruta, emitido));
                 }
                 if (marcarContabilidad && yaCargados.Count > 0) BrosSatDb.MarcarCargadoContabilidad(conn, rfc, yaCargados);
-                if (maximo > 0 && porCargar.Count > maximo) porCargar = porCargar.Take(maximo).ToList();
-                if (porCargar.Count == 0) return r;
+                var yaRechazadasYCargadas = yaCargados.Where(rechazadas.ContainsKey).ToList(); // alguien las cargo por otro medio
+                if (yaRechazadasYCargadas.Count > 0) BrosSatDb.QuitarAddRechazadas(conn, emp.GuidDsl, yaRechazadasYCargadas);
+                bool recortado = maximo > 0 && porCargar.Count > maximo;
+                if (recortado) porCargar = porCargar.Take(maximo).ToList();
 
-                progreso?.Invoke("Cargando " + porCargar.Count + " XML al ADD de " + emp.Nombre + "...");
-                var (_, error) = await EjecutarScriptAsync(emp, usuario, clave, porCargar, progreso).ConfigureAwait(false);
+                string error = null;
+                if (porCargar.Count > 0)
+                {
+                    progreso?.Invoke("Cargando " + porCargar.Count + " XML al ADD de " + emp.Nombre + "...");
+                    var (_, errorScript) = await EjecutarScriptAsync(emp, usuario, clave, porCargar, progreso).ConfigureAwait(false);
+                    error = errorScript;
 
-                // Lo que cuenta es lo que de verdad quedo en el ADD, no lo que el servicio dice.
-                var despues = UuidsEnAdd(conn, emp);
-                var nuevos = porCargar.Where(x => despues.Contains(x.uuid.ToString().ToUpperInvariant())).Select(x => x.uuid).ToList();
-                r.Cargados = nuevos.Count;
-                r.NoSeCargaron = porCargar.Count - nuevos.Count;
-                if (marcarContabilidad && nuevos.Count > 0) BrosSatDb.MarcarCargadoContabilidad(conn, rfc, nuevos);
-                if (error != null && nuevos.Count == 0) r.Error = error;
+                    // Lo que cuenta es lo que de verdad quedo en el ADD, no lo que el servicio dice.
+                    var despues = UuidsEnAdd(conn, emp);
+                    var nuevos = porCargar.Where(x => despues.Contains(x.uuid.ToString().ToUpperInvariant())).Select(x => x.uuid).ToList();
+                    r.Cargados = nuevos.Count;
+                    r.NoSeCargaron = porCargar.Count - nuevos.Count;
+                    if (marcarContabilidad && nuevos.Count > 0) BrosSatDb.MarcarCargadoContabilidad(conn, rfc, nuevos);
+                    if (nuevos.Count > 0) BrosSatDb.QuitarAddRechazadas(conn, emp.GuidDsl, nuevos.Where(rechazadas.ContainsKey));
+
+                    // Si el cargador termino bien (sin error global), lo que no quedo en el ADD lo rechazo CONTPAQi: se recuerda con la
+                    // huella del archivo para no reintentarlo cada pasada. Un error global (servicio caido, sesion) NO marca nada.
+                    if (error == null)
+                        foreach (var x in porCargar.Where(x => !despues.Contains(x.uuid.ToString().ToUpperInvariant())))
+                        {
+                            var (fecha, tamano) = HuellaArchivo(x.ruta);
+                            BrosSatDb.RegistrarAddRechazada(conn, emp.GuidDsl, x.uuid, fecha, tamano);
+                        }
+                    if (error != null && nuevos.Count == 0) r.Error = error;
+                }
+
+                // Revision completa terminada sin error: se anota el sello para saltar las siguientes si no llega nada nuevo.
+                if (r.Error == null && error == null && pasadaCompleta && !recortado) BrosSatDb.GuardarEstado(conn, claveSello, sello);
             }
             catch (Exception ex) { r.Error = ex.Message; }
             return r;
+        }
+
+        private static DateTime SinFraccion(DateTime d) => new DateTime(d.Ticks - d.Ticks % TimeSpan.TicksPerSecond);
+
+        // Huella barata del archivo (fecha de modificacion en segundos y tamano): si cambia, el XML se vuelve a intentar.
+        private static (DateTime Fecha, long Tamano) HuellaArchivo(string ruta)
+        {
+            var fi = new FileInfo(ruta);
+            return (SinFraccion(fi.LastWriteTimeUtc), fi.Length);
         }
 
         // Despues de cada descarga (servicio automatico y «Revisar pendientes»): si la empresa tiene Contabilidad configurada con carga
@@ -188,11 +241,11 @@ namespace BrosLMV.Descargas.Cola
             {
                 var cfg = BrosSatDb.ObtenerContabilidad(conn, rfc);
                 if (cfg == null || !cfg.CargaAutomatica) return;
-                var r = await CargarAsync(conn, rfc, cfg, null).ConfigureAwait(false);
+                var r = await CargarAsync(conn, rfc, cfg, null, automatico: true).ConfigureAwait(false);
                 if (!r.Exito) { Bitacora.EscribirError("  " + nombre + ": no se pudo cargar a Contabilidad: " + r.Error); return; }
                 if (r.Cargados > 0 || r.NoSeCargaron > 0)
                     Bitacora.Escribir("  " + nombre + ": " + r.Cargados + " XML cargados al ADD de Contabilidad, " + r.YaEstaban + " ya estaban" +
-                        (r.NoSeCargaron > 0 ? ", " + r.NoSeCargaron + " rechazados por CONTPAQi." : "."));
+                        (r.NoSeCargaron > 0 ? ", " + r.NoSeCargaron + " rechazados por CONTPAQi (no se reintentan salvo que el archivo cambie o pase un dia)." : "."));
             }
             catch (Exception ex) { Bitacora.EscribirError("  " + nombre + ": error al cargar a Contabilidad: " + ex.Message); }
         }

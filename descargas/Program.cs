@@ -161,6 +161,9 @@ namespace BrosLMV.Descargas
                     case "--hasta": expHasta = Siguiente(args, ref i); break;
                     case "--max": int.TryParse(Siguiente(args, ref i), out maxContabilidad); break;
                     case "--salud": mostrarSalud = true; break;
+                    case "--version": Console.WriteLine(InfoProducto.NombreConVersion); return 0;
+                    // Vigilante (lo lanza una Tarea Programada cada 15 min como SYSTEM): arranca el servicio si esta caido y avisa.
+                    case "--vigilar": return Vigilante.Ejecutar();
                     case "--conciliacion": mostrarConciliacion = true; break;
                     case "--vinculos": mostrarVinculos = true; break;
                     case "--exportar-respaldo": exportarRespaldo = Siguiente(args, ref i); break;
@@ -471,7 +474,13 @@ namespace BrosLMV.Descargas
                     conn.Open();
                     EsquemaSql.Asegurar(conn);
                     Console.WriteLine("Pasada del motor de cola iniciada (" + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + ")...");
-                    await SolicitudWorker.EjecutarPasadaAsync(conn, cert, llave, carpetaXml: null, estructuraCarpetas: "AnioTipoMes", plantillaNombreArchivo: "{UUID}");
+                    if (!CandadoDescargas.Tomar(conn, CandadoDescargas.Descarga))
+                    {
+                        Console.WriteLine(CandadoDescargas.MensajeOcupado);
+                        return 0;
+                    }
+                    try { await SolicitudWorker.EjecutarPasadaAsync(conn, cert, llave, carpetaXml: null, estructuraCarpetas: "AnioTipoMes", plantillaNombreArchivo: "{UUID}"); }
+                    finally { CandadoDescargas.Liberar(conn, CandadoDescargas.Descarga); }
                     Console.WriteLine("Pasada terminada.");
                     return 0;
                 }
@@ -616,8 +625,38 @@ namespace BrosLMV.Descargas
                 var desde = DateTime.Today.AddDays(-1);
                 Console.WriteLine("Mandando SolicitaDescarga (RECIBIDOS, TipoSolicitud=" + tipoSolicitud + ", " + desde.ToString("yyyy-MM-dd") + ")... esto gasta una solicitud real de tu cupo diario.");
 
-                var solic = await SatSoapClient.SolicitarDescargaAsync(
-                    cert, llave, resultado.Token, rfcSolicitante: rfc, rfcEmisor: null, rfcReceptor: rfc, desde: desde, hasta: hasta, tipoSolicitud: tipoSolicitud);
+                SatSolicitaDescargaResultado solic;
+                if (conn != null)
+                {
+                    // Con base de datos: mismo camino que el ciclo automatico -- candado comun (no chocar con el servicio o la
+                    // UI), freno anti-rechazos y desfase de segundos ante 5002 / "agotada" (SolicitarConDesfaseAsync registra la
+                    // solicitud con las fechas realmente enviadas).
+                    if (!CandadoDescargas.Tomar(conn, CandadoDescargas.Solicitud))
+                    {
+                        Console.WriteLine(CandadoDescargas.MensajeOcupado);
+                        return 0;
+                    }
+                    try
+                    {
+                        var empresaSol = BrosSatDb.ObtenerEmpresas(conn).FirstOrDefault(x => x.RFC == rfc) ?? new EmpresaFila { RFC = rfc, Nombre = rfc };
+                        var res = await AutoSolicitador.SolicitarConDesfaseAsync(conn, empresaSol, "Recibidos", cert, llave,
+                            TokenSat.Para(cert, llave, resultado.Token), null, rfc, desde, hasta, tipoSolicitud, "Manual");
+                        if (res.Frenado)
+                        {
+                            Console.Error.WriteLine("Las solicitudes de este tipo estan en pausa por el freno de rechazos del SAT; se retoman solas (ver --salud).");
+                            return 1;
+                        }
+                        solic = res.Sat;
+                        desde = res.Desde; hasta = res.Hasta;
+                    }
+                    finally { CandadoDescargas.Liberar(conn, CandadoDescargas.Solicitud); }
+                }
+                else
+                {
+                    // Sin --conn no hay donde recordar variantes usadas ni candado que tomar: peticion directa.
+                    solic = await SatSoapClient.SolicitarDescargaAsync(
+                        cert, llave, resultado.Token, rfcSolicitante: rfc, rfcEmisor: null, rfcReceptor: rfc, desde: desde, hasta: hasta, tipoSolicitud: tipoSolicitud);
+                }
 
                 if (!solic.Exito)
                 {
@@ -656,7 +695,7 @@ namespace BrosLMV.Descargas
         // ---- Salud (pantalla Salud, bandeja y servicio) ----
 
         // Anota que el servicio hizo algo (clave = "Latido", "PasadaDescargas"...). Nunca lanza.
-        public static void AnotarEstado(string conexionSql, string clave)
+        public static void AnotarEstado(string conexionSql, string clave, string valor = null)
         {
             try
             {
@@ -664,7 +703,7 @@ namespace BrosLMV.Descargas
                 {
                     conn.Open();
                     EsquemaSql.Asegurar(conn);
-                    BrosSatDb.GuardarEstado(conn, clave);
+                    BrosSatDb.GuardarEstado(conn, clave, valor);
                 }
             }
             catch { }
@@ -799,8 +838,26 @@ namespace BrosLMV.Descargas
                     var desde = DateTime.Today.AddDays(-1);
                     Console.WriteLine("Mandando SolicitaDescarga (Recibidos, TipoSolicitud=Metadata, " + desde.ToString("yyyy-MM-dd") + ", RFC=" + rfc + ")... esto gasta una solicitud real de tu cupo diario.");
 
-                    var solic = await SatSoapClient.SolicitarDescargaAsync(
-                        cert, llave, auth.Token, rfcSolicitante: rfc, rfcEmisor: null, rfcReceptor: rfc, desde: desde, hasta: hasta, tipoSolicitud: "Metadata");
+                    // Candado comun + freno + desfase ante 5002 (SolicitarConDesfaseAsync ya registra la solicitud en la BD).
+                    if (!CandadoDescargas.Tomar(conn, CandadoDescargas.Solicitud))
+                    {
+                        Console.WriteLine(CandadoDescargas.MensajeOcupado);
+                        return 0;
+                    }
+                    SatSolicitaDescargaResultado solic;
+                    try
+                    {
+                        var res = await AutoSolicitador.SolicitarConDesfaseAsync(conn, empresa, "Recibidos", cert, llave,
+                            TokenSat.Para(cert, llave, auth.Token), null, rfc, desde, hasta, "Metadata", "Manual");
+                        if (res.Frenado)
+                        {
+                            Console.Error.WriteLine("Las solicitudes de este tipo estan en pausa por el freno de rechazos del SAT; se retoman solas (ver --salud).");
+                            return 1;
+                        }
+                        solic = res.Sat;
+                        desde = res.Desde; hasta = res.Hasta;
+                    }
+                    finally { CandadoDescargas.Liberar(conn, CandadoDescargas.Solicitud); }
 
                     if (!solic.Exito)
                     {
@@ -814,7 +871,7 @@ namespace BrosLMV.Descargas
                     // la cola de la UI y el usuario no tiene forma de verla ni de saber que existe
                     // (encontrado en vivo: "cuando me abres la ventana no salen las nuevas
                     // peticiones"). Ya no es un diagnostico desechable, es una solicitud real.
-                    BrosSatDb.RegistrarSolicitud(conn, solic.IdSolicitud, rfc, "Recibidos", desde, hasta, "Manual", "Metadata");
+                    // (SolicitarConDesfaseAsync ya la registro.)
 
                     Console.WriteLine("SolicitaDescarga (Metadata) aceptada. IdSolicitud: " + solic.IdSolicitud);
                     Console.WriteLine("Ya se registro en la BD -- se puede ver en la cola de solicitudes de la UI. Tambien se puede consultar con:");
@@ -898,30 +955,10 @@ namespace BrosLMV.Descargas
         // pueden correr al mismo tiempo (no compiten entre si), solo bloquean contra su propia
         // clase. LockTimeout=0 = si ya esta tomado, regresa de inmediato (no espera) -- la corrida
         // nueva simplemente se sale sin hacer nada, la Tarea Programada ya la reintenta despues.
-        private static bool IntentarTomarCandado(SqlConnection conn, string recurso)
-        {
-            using (var cmd = new SqlCommand("sp_getapplock", conn) { CommandType = System.Data.CommandType.StoredProcedure })
-            {
-                cmd.Parameters.AddWithValue("@Resource", recurso);
-                cmd.Parameters.AddWithValue("@LockMode", "Exclusive");
-                cmd.Parameters.AddWithValue("@LockOwner", "Session");
-                cmd.Parameters.AddWithValue("@LockTimeout", 0);
-                var retorno = cmd.Parameters.Add("@Retorno", System.Data.SqlDbType.Int);
-                retorno.Direction = System.Data.ParameterDirection.ReturnValue;
-                cmd.ExecuteNonQuery();
-                return (int)retorno.Value >= 0; // 0 o 1 = candado adquirido; negativo = ya estaba tomado o error
-            }
-        }
+        // Ahora vive en CandadoDescargas (compartido con la UI, que antes corria sin candado).
+        private static bool IntentarTomarCandado(SqlConnection conn, string recurso) => CandadoDescargas.Tomar(conn, recurso);
 
-        private static void LiberarCandado(SqlConnection conn, string recurso)
-        {
-            using (var cmd = new SqlCommand("sp_releaseapplock", conn) { CommandType = System.Data.CommandType.StoredProcedure })
-            {
-                cmd.Parameters.AddWithValue("@Resource", recurso);
-                cmd.Parameters.AddWithValue("@LockOwner", "Session");
-                cmd.ExecuteNonQuery();
-            }
-        }
+        private static void LiberarCandado(SqlConnection conn, string recurso) => CandadoDescargas.Liberar(conn, recurso);
 
         // Prueba de laboratorio del SDK de Contabilidad (ver ContabilidadSdk.cs). Crea una poliza, la relee, asocia un CFDI (si se da) y la borra.
         private static int ProbarSdkContabilidad(string empresa, string cuenta1, string cuenta2, string segmento, string uuid)
@@ -996,7 +1033,7 @@ namespace BrosLMV.Descargas
                 conn.Open();
                 EsquemaSql.Asegurar(conn);
 
-                const string candado = "BrosLMV_AutoTodas";
+                const string candado = CandadoDescargas.Descarga;
                 if (!IntentarTomarCandado(conn, candado))
                 {
                     Bitacora.Escribir("Ya hay una corrida de --auto-todas en curso -- se omite esta.");
@@ -1023,6 +1060,9 @@ namespace BrosLMV.Descargas
                                 await SolicitudWorker.EjecutarPasadaAsync(conn, cert, llave,
                                     empresa.CarpetaXml, empresa.EstructuraCarpetas, empresa.PlantillaNombreArchivo, empresa.RFC,
                                     empresa.ComercialCarpetaXmlRecibidos, empresa.ComercialCarpetaXmlEmitidos, empresa.ComercialConexionSql);
+                            // Red de seguridad: XML que estan en disco pero no en la base (guardado a medias) se importan.
+                            try { RecuperadorHuerfanos.Barrer(conn, empresa); }
+                            catch (Exception exHuerfanos) { Bitacora.EscribirError("  Barrido de XML huerfanos: " + exHuerfanos.Message); }
                             await ComercialSync.PropagarCancelacionesAsync(conn, empresa).ConfigureAwait(false);
                             await ContabilidadAdd.CargarAutomaticoAsync(conn, empresa.RFC, empresa.Nombre).ConfigureAwait(false);
                             await ComercialPremium.CargarAutomaticoAsync(conn, empresa.RFC, empresa.Nombre).ConfigureAwait(false);
@@ -1060,7 +1100,7 @@ namespace BrosLMV.Descargas
                 conn.Open();
                 EsquemaSql.Asegurar(conn);
 
-                const string candado = "BrosLMV_AutoSolicitarTodas";
+                const string candado = CandadoDescargas.Solicitud;
                 if (!IntentarTomarCandado(conn, candado))
                 {
                     Bitacora.Escribir("Ya hay una corrida de --auto-solicitar-todas en curso -- se omite esta.");
@@ -1160,6 +1200,8 @@ namespace BrosLMV.Descargas
                 "--importar-respaldo <archivo> --conn <cadena> [--carpeta-fiel <dir>]: restaura ese respaldo (por ejemplo en un servidor nuevo); las contrasenas se vuelven a cifrar con DPAPI de esta maquina.\n" +
                 "--vinculos --conn <cadena> [--rfc <RFC>]: cruza la lista de XML de Comercial con sus documentos (CFDI sin documento + sugerencias, totales distintos). Solo lee Comercial.\n" +
                 "--conciliacion --conn <cadena> [--rfc <RFC>]: tabla mensual SAT (Metadata) contra XML descargados, en CSV. Solo lee la base local.\n" +
+                "--version: muestra la version del producto.\n" +
+                "--vigilar: lo usa la Tarea Programada del instalador (cada 15 min): si el servicio no esta en ejecucion lo arranca y deja un Error en la bitacora y en el Registro de eventos; si no hay latido en mas de 90 min, lo anota. Todo local.\n" +
                 "--salud --conn <cadena>: muestra la salud de cada empresa activa (servicio, huecos, faltantes, estatus, archivos, Comercial); termina con codigo 2 si hay algo critico. Solo lee la base local.\n" +
                 "--sincronizar-comercial --conn <cadena> [--rfc <RFC>]: copia hacia las carpetas de Comercial (Ruta XML Recibidos/Emitidos) TODOS los CFDI ya descargados en la BD -- no gasta cupo, no vuelve a pedir nada al SAT. Backfill de una sola vez para CFDI descargados antes de tener la copia automatica configurada. Sin --rfc procesa todas las empresas activas.");
             return 2;

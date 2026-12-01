@@ -37,6 +37,9 @@ namespace BrosLMV.Descargas.Servicio
         private DateTime _ultimoVerificar = DateTime.MinValue;
         private DateTime _ultimoLatido = DateTime.MinValue;
         private DateTime _ultimaSalud = DateTime.MinValue;
+        // Salud solo se anota cuando algo cambia (nuevo / cambio relevante / resuelto), no cada hora.
+        private readonly SaludRegistro _saludRegistro = new SaludRegistro();
+        private string _ultimoErrorConfig;
 
         public Worker(ILogger<Worker> logger)
         {
@@ -45,8 +48,8 @@ namespace BrosLMV.Descargas.Servicio
 
         protected override async Task ExecuteAsync(CancellationToken stoppingToken)
         {
-            _logger.LogInformation("BrosLMV Descargas (servicio) iniciado.");
-            Bitacora.Escribir("Servicio iniciado.");
+            _logger.LogInformation("{Producto} (servicio) iniciado.", InfoProducto.NombreConVersion);
+            Bitacora.Escribir("Servicio " + InfoProducto.NombreConVersion + " iniciado");
 
             while (!stoppingToken.IsCancellationRequested)
             {
@@ -78,19 +81,27 @@ namespace BrosLMV.Descargas.Servicio
                 // aunque no haya nada que descargar (y, si la linea deja de aparecer, desde cuando).
                 if ((DateTime.UtcNow - _ultimoLatido).TotalMinutes >= 60)
                 {
-                    Bitacora.Escribir("Latido: servicio activo.");
+                    Bitacora.Escribir("Latido: servicio activo (version " + InfoProducto.Version + ").");
                     _ultimoLatido = DateTime.UtcNow;
                 }
 
                 var config = ConfigServicio.Cargar();
                 if (config != null && !string.IsNullOrWhiteSpace(config.CadenaConexion))
-                    Program.AnotarEstado(config.CadenaConexion, Program.ClaveLatido);
+                    // El valor del latido es la version del servicio (la muestra el diagnostico).
+                    Program.AnotarEstado(config.CadenaConexion, Program.ClaveLatido, InfoProducto.Version);
                 if (config == null || string.IsNullOrWhiteSpace(config.CadenaConexion))
                 {
-                    Bitacora.EscribirError("Servicio: sin configuracion (" + ConfigServicio.RutaArchivo + " no existe o esta incompleto) -- nada que hacer.");
+                    // Una vez por causa, no cada minuto.
+                    string motivo = ConfigServicio.UltimoError ?? ("sin configuracion (" + ConfigServicio.RutaArchivo + " no existe o esta incompleto)");
+                    if (motivo != _ultimoErrorConfig)
+                    {
+                        _ultimoErrorConfig = motivo;
+                        Bitacora.EscribirError("Servicio: " + motivo + " -- nada que hacer hasta corregirlo (el servicio se mantiene vivo y vuelve a intentar cada minuto).");
+                    }
                 }
                 else
                 {
+                    _ultimoErrorConfig = null;
                     var ahora = DateTime.UtcNow;
 
                     if ((ahora - _ultimoAutoTodas).TotalMinutes >= 10)
@@ -120,21 +131,22 @@ namespace BrosLMV.Descargas.Servicio
                     }
 
                     // Salud: cada hora se revisa que todo este bien y los problemas se anotan en la
-                    // bitacora y en el Registro de eventos de Windows (visor de eventos, origen
-                    // "BrosLMV Descargas"). Solo local: no se envia nada a ningun lado.
+                    // bitacora (solo si algo cambia) y los criticos nuevos en el Registro de eventos de Windows (visor de
+                    // eventos, origen "BrosLMV Descargas"). Solo local: no se envia nada a ningun lado.
                     if ((ahora - _ultimaSalud).TotalMinutes >= 60)
                     {
                         _ultimaSalud = ahora;
                         await EjecutarSeguro("salud", async () =>
                         {
                             var hallazgos = Program.HallazgosDeSalud(config.CadenaConexion);
-                            foreach (var h in hallazgos)
+                            foreach (var c in _saludRegistro.Procesar(hallazgos))
                             {
-                                string linea = h.Nivel + " [" + h.Empresa + "] " + h.Tema + ": " + h.Detalle;
-                                Bitacora.EscribirError("Salud: " + linea);
-                                EscribirEnRegistroDeEventos(linea, h.Nivel == "CRITICO");
+                                if (c.EsError) Bitacora.EscribirError(c.Texto);
+                                else if (c.Tipo == TipoCambioSalud.Resuelto) Bitacora.Escribir(c.Texto);
+                                else Bitacora.Aviso(c.Texto);
+                                // Al Registro de eventos de Windows solo Errores/Criticos nuevos.
+                                if (c.EsParaRegistroDeEventos) Bitacora.RegistroDeEventos(c.Texto, true);
                             }
-                            if (hallazgos.Count == 0) Bitacora.Escribir("Salud: todo en orden.");
                             await Task.CompletedTask;
                             return 0;
                         });
@@ -142,21 +154,6 @@ namespace BrosLMV.Descargas.Servicio
                 }
 
             }
-        }
-
-        private const string OrigenEventos = "BrosLMV Descargas";
-
-        // Registro de eventos de Windows (solo local). Nunca debe romper el servicio.
-        private static void EscribirEnRegistroDeEventos(string mensaje, bool critico)
-        {
-            try
-            {
-                if (!System.Diagnostics.EventLog.SourceExists(OrigenEventos))
-                    System.Diagnostics.EventLog.CreateEventSource(OrigenEventos, "Application");
-                System.Diagnostics.EventLog.WriteEntry(OrigenEventos, mensaje,
-                    critico ? System.Diagnostics.EventLogEntryType.Error : System.Diagnostics.EventLogEntryType.Warning, critico ? 2 : 1);
-            }
-            catch { }
         }
 
         private async Task EjecutarSeguro(string nombre, Func<Task<int>> accion)

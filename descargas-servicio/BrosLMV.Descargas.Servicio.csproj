@@ -1,5 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk.Worker">
 
+  <Import Project="..\descargas\VersionDescargas.props" />
+
   <!--
     Servicio de Windows "BrosLMV Descargas": reemplaza las 3 Tareas Programadas (pedido
     explicito del usuario 2026-08-19: "quiero todo en segundo plano... debe existir un
@@ -17,7 +19,7 @@
     <AssemblyName>BrosLMV.Descargas.Servicio</AssemblyName>
     <RootNamespace>BrosLMV.Descargas.Servicio</RootNamespace>
     <Nullable>disable</Nullable>
-    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
     <Deterministic>true</Deterministic>
     <NoWarn>CA1416</NoWarn>
   </PropertyGroup>

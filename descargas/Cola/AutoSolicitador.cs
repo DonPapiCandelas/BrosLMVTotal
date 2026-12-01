@@ -34,14 +34,8 @@ namespace BrosLMV.Descargas.Cola
 {
     internal static class AutoSolicitador
     {
-        // Circuito de freno -- bug real encontrado 2026-09-07: un rechazo del SAT (ej.
-        // CodEstatus=5002 "solicitudes de por vida agotadas") tronaba como excepcion SIN dejar
-        // registro en la BD, asi que el ciclo automatico lo volvia a intentar en CADA corrida sin
-        // limite -- se acumularon 205 rechazos reales antes de notarlo. A partir de este umbral de
-        // rechazos SEGUIDOS para el mismo (RFC, direccion, TipoSolicitud), se deja de reintentar
-        // solo -- hace falta forzarlo a mano ("Nueva solicitud" en la UI) una vez resuelto lo que
-        // sea que este rechazando del lado del SAT.
-        private const int UmbralRechazosConsecutivos = 3;
+        // El freno anti-rechazos (bug real 2026-09-07: 205 rechazos acumulados porque el ciclo automatico reintentaba sin
+        // limite) vive en FrenoRechazos y lo consulta SolicitarConDesfaseAsync antes de cada peticion al SAT.
 
         // Si nunca se ha pedido nada de este RFC/direccion, arranca desde
         // empresa.AnioInicioDescargas (elegido por el usuario al dar de alta la empresa) o, si
@@ -124,17 +118,6 @@ namespace BrosLMV.Descargas.Cola
                         for (int vuelta = 0; hayTramoPendiente && vuelta < MaxTramosPorPasada; vuelta++)
                         {
                             var tramo = SolicitudChunker.PartirEnMeses(desde, hueco.Value.Hasta).First();
-                            int intentosPrevios = BrosSatDb.ContarSolicitudesDelRango(conn, empresa.RFC, "CFDI", tipoRecEmi, tramo.Desde, tramo.Hasta);
-                            if (intentosPrevios > 0)
-                            {
-                                // Mismos parametros que una solicitud anterior: el SAT los limita (5002). Se amplia el
-                                // inicio un dia por intento previo (se traslapa con dias ya bajados; el guardado es
-                                // idempotente por UUID) para que los parametros sean distintos.
-                                var ampliado = tramo.Desde.AddDays(-Math.Min(intentosPrevios, 10));
-                                if (ampliado < inicioHistorico.AddYears(-1)) ampliado = tramo.Desde;
-                                tramo = (ampliado, tramo.Hasta);
-                            }
-
                             // Metadata (unico canal del SAT que informa cancelados) ya NO se pide por tramo mensual
                             // junto al CFDI: asi fallaron las 86 solicitudes (ninguna Terminada). Ahora va por su
                             // propio ciclo al estilo SmartXML, que si descargaba metadatos (ver MetadatosAsync).
@@ -143,26 +126,23 @@ namespace BrosLMV.Descargas.Cola
                             Bitacora.Escribir("  [" + tipoRecEmi + "] Pendiente desde " + desde.ToString("yyyy-MM-dd") + " -- pidiendo tramo " + tramo.Desde.ToString("yyyy-MM-dd") + " a " + tramo.Hasta.ToString("yyyy-MM-dd") +
                                 (pedirMetadata ? " (CFDI + Metadata)..." : " (solo CFDI -- su Metadata ya esta pedida)..."));
 
-                            var solicCfdi = await SatSoapClient.SolicitarDescargaAsync(
-                                cert, llave, await tok.ObtenerAsync(), rfcSolicitante: empresa.RFC, rfcEmisor: rfcEmisor, rfcReceptor: rfcReceptor,
-                                desde: tramo.Desde, hasta: tramo.Hasta, tipoSolicitud: "CFDI");
-                            // 5002 = el SAT ya recibio demasiadas veces ESTOS mismos parametros (aunque las haya
-                            // hecho otro sistema con el mismo RFC). No se espera: se repite de inmediato con el
-                            // inicio un dia antes (rango distinto, mismo contenido + un dia de traslape), hasta 5 veces.
-                            for (int ensanche = 1; !solicCfdi.Exito && solicCfdi.CodEstatus == "5002" && ensanche <= 5; ensanche++)
+                            // 5002 / "agotadas de por vida" = el SAT ya recibio ESTOS mismos parametros (aunque los haya mandado
+                            // otro sistema con el mismo RFC). La funcion de desfase ensancha el rango por segundos (nunca lo achica)
+                            // y recuerda las variantes usadas: jamas se repite una; la solicitud queda registrada con las fechas
+                            // reales enviadas.
+                            var resCfdi = await SolicitarConDesfaseAsync(conn, empresa, tipoRecEmi, cert, llave, tok, rfcEmisor, rfcReceptor,
+                                tramo.Desde, tramo.Hasta, "CFDI", "Automatica");
+                            if (resCfdi.Frenado)
                             {
-                                BrosSatDb.RegistrarIntentoFallido(conn, empresa.RFC, tipoRecEmi, tramo.Desde, tramo.Hasta, "Automatica", "CFDI", solicCfdi.CodEstatus, solicCfdi.Mensaje);
-                                tramo = (tramo.Desde.AddDays(-1), tramo.Hasta);
-                                Bitacora.Escribir("  [" + tipoRecEmi + "] 5002 (parametros repetidos); se reintenta con el inicio en " + tramo.Desde.ToString("yyyy-MM-dd") + "...");
-                                solicCfdi = await SatSoapClient.SolicitarDescargaAsync(
-                                    cert, llave, await tok.ObtenerAsync(), rfcSolicitante: empresa.RFC, rfcEmisor: rfcEmisor, rfcReceptor: rfcReceptor,
-                                    desde: tramo.Desde, hasta: tramo.Hasta, tipoSolicitud: "CFDI");
+                                Bitacora.Escribir("  [" + tipoRecEmi + "] En pausa por el freno de rechazos del SAT (CFDI); se retoma solo.");
+                                break;
                             }
+                            var solicCfdi = resCfdi.Sat;
+                            tramo = (resCfdi.Desde, resCfdi.Hasta);
                             if (!solicCfdi.Exito)
                             {
-                                BrosSatDb.RegistrarIntentoFallido(conn, empresa.RFC, tipoRecEmi, tramo.Desde, tramo.Hasta, "Automatica", "CFDI", solicCfdi.CodEstatus, solicCfdi.Mensaje);
                                 errores++;
-                                Bitacora.EscribirError("  [" + tipoRecEmi + "] SAT rechazo " + tramo.Desde.ToString("yyyy-MM-dd") + " a " + tramo.Hasta.ToString("yyyy-MM-dd") + ": " + solicCfdi.Error + " -- se reintenta en 6 h (con el rango ensanchado) y se sigue con el siguiente tramo.");
+                                Bitacora.EscribirError("  [" + tipoRecEmi + "] SAT rechazo " + tramo.Desde.ToString("yyyy-MM-dd HH:mm:ss") + " a " + tramo.Hasta.ToString("yyyy-MM-dd HH:mm:ss") + ": " + solicCfdi.Error + " -- se reintenta mas tarde con parametros distintos y se sigue con el siguiente tramo.");
                                 rangosCubiertos = BrosSatDb.ObtenerRangosCubiertos(conn, empresa.RFC, "CFDI", tipoRecEmi);
                                 rangosCubiertos.AddRange(BrosSatDb.ObtenerRangosRechazadosRecientes(conn, empresa.RFC, "CFDI", tipoRecEmi, 6));
                                 hueco = Huecos.PrimerHueco(rangosCubiertos, inicioHistorico, hasta);
@@ -170,16 +150,7 @@ namespace BrosLMV.Descargas.Cola
                                 hayTramoPendiente = hueco.HasValue;
                                 continue;
                             }
-                            BrosSatDb.RegistrarSolicitud(conn, solicCfdi.IdSolicitud, empresa.RFC, tipoRecEmi, tramo.Desde, tramo.Hasta, "Automatica", "CFDI");
-
-                            if (pedirMetadata)
-                            {
-                                var solicMetadata = await SatSoapClient.SolicitarDescargaAsync(
-                                    cert, llave, await tok.ObtenerAsync(), rfcSolicitante: empresa.RFC, rfcEmisor: rfcEmisor, rfcReceptor: rfcReceptor,
-                                    desde: tramo.Desde, hasta: tramo.Hasta, tipoSolicitud: "Metadata");
-                                if (!solicMetadata.Exito) throw new Exception("SolicitaDescarga (Metadata): " + solicMetadata.Error);
-                                BrosSatDb.RegistrarSolicitud(conn, solicMetadata.IdSolicitud, empresa.RFC, tipoRecEmi, tramo.Desde, tramo.Hasta, "Automatica", "Metadata");
-                            }
+                            // (la solicitud ya quedo registrada por SolicitarConDesfaseAsync)
                             Bitacora.Escribir("  [" + tipoRecEmi + "] Solicitado.");
                             tramosPedidos++;
 
@@ -198,17 +169,19 @@ namespace BrosLMV.Descargas.Cola
                         if (pedirRetroactivo)
                         {
                             var desdeRetro = hasta.AddDays(-6);
+                            // El fin va hasta el ULTIMO segundo del dia (antes era la fecha sin hora = 00:00:00, que dejaba fuera
+                            // los CFDI de ese ultimo dia aunque la solicitud contara como que lo cubria).
+                            var hastaRetro = hasta.Date.AddDays(1).AddSeconds(-1);
                             Bitacora.Escribir("  [" + tipoRecEmi + "] Retroactivo: repidiendo " + desdeRetro.ToString("yyyy-MM-dd") + " a " + hasta.ToString("yyyy-MM-dd") + " (por si hay XML timbrado tarde, hasta 72h despues de su Fecha)...");
-                            var solicRetro = await SatSoapClient.SolicitarDescargaAsync(
-                                cert, llave, await tok.ObtenerAsync(), rfcSolicitante: empresa.RFC, rfcEmisor: rfcEmisor, rfcReceptor: rfcReceptor,
-                                desde: desdeRetro, hasta: hasta, tipoSolicitud: "CFDI");
-                            if (!solicRetro.Exito)
+                            var resRetro = await SolicitarConDesfaseAsync(conn, empresa, tipoRecEmi, cert, llave, tok, rfcEmisor, rfcReceptor,
+                                desdeRetro, hastaRetro, "CFDI", "Retroactivo");
+                            if (resRetro.Frenado) Bitacora.Escribir("  [" + tipoRecEmi + "] Retroactivo en pausa por el freno de rechazos del SAT.");
+                            else if (!resRetro.Sat.Exito)
                             {
-                                BrosSatDb.RegistrarIntentoFallido(conn, empresa.RFC, tipoRecEmi, desdeRetro, hasta, "Retroactivo", "CFDI", solicRetro.CodEstatus, solicRetro.Mensaje);
-                                throw new Exception("SolicitaDescarga (Retroactivo): " + solicRetro.Error);
+                                errores++;
+                                Bitacora.EscribirError("  [" + tipoRecEmi + "] Retroactivo rechazado por el SAT: " + resRetro.Sat.Error + " -- se reintenta en la siguiente pasada con parametros distintos.");
                             }
-                            BrosSatDb.RegistrarSolicitud(conn, solicRetro.IdSolicitud, empresa.RFC, tipoRecEmi, desdeRetro, hasta, "Retroactivo", "CFDI");
-                            Bitacora.Escribir("  [" + tipoRecEmi + "] Retroactivo solicitado.");
+                            else Bitacora.Escribir("  [" + tipoRecEmi + "] Retroactivo solicitado.");
                         }
 
                         // Barrido de verificacion: una vez por semana (en fin de semana, o si nunca se ha
@@ -233,13 +206,62 @@ namespace BrosLMV.Descargas.Cola
             return errores;
         }
 
+        // ---- Solicitud con desfase y freno -----------------------------------------------------------
+        // TODA solicitud automatica a SolicitaDescarga pasa por aqui:
+        //  1. Si hay freno activo (muchos rechazos seguidos) no se pide nada (ver FrenoRechazos).
+        //  2. Los parametros se eligen con DesfaseSolicitud: el rango original si nunca se uso; si ya se uso (aceptado o
+        //     rechazado), la primera variante ensanchada por segundos que no se haya usado. Nunca se achica el rango.
+        //  3. Si el SAT rechaza por repetido (5002 / agotadas de por vida) se anota el intento y se reintenta de inmediato con la
+        //     siguiente variante, hasta MaxVariantes veces. Una variante rechazada queda en SolicitudDescarga y ya no se repite.
+        //  4. Lo aceptado y lo rechazado se registra con las fechas REALES enviadas (de eso salen "variantes usadas" y la cobertura).
+        private const int MaxVariantes = 6;
+
+        internal sealed class ResultadoSolicitud
+        {
+            public SatSolicitaDescargaResultado Sat;   // null si quedo frenado
+            public DateTime Desde, Hasta;              // parametros de la ultima peticion hecha
+            public bool Frenado;
+        }
+
+        internal static async Task<ResultadoSolicitud> SolicitarConDesfaseAsync(SqlConnection conn, EmpresaFila empresa, string tipoRecEmi,
+            System.Security.Cryptography.X509Certificates.X509Certificate2 cert, System.Security.Cryptography.RSA llave, TokenSat tok,
+            string rfcEmisor, string rfcReceptor, DateTime desde, DateTime hasta, string tipoSolicitud, string origen, bool estadoTodos = false)
+        {
+            var usadas = BrosSatDb.ObtenerVariantesUsadas(conn, empresa.RFC, tipoSolicitud, tipoRecEmi, desde, hasta);
+            var original = DesfaseSolicitud.Normalizar(desde, hasta);
+            for (int intento = 0; ; intento++)
+            {
+                if (FrenoRechazos.Activo(conn, empresa.RFC, tipoRecEmi, tipoSolicitud, empresa.Nombre))
+                    return new ResultadoSolicitud { Frenado = true, Desde = desde, Hasta = hasta };
+
+                var (d, h) = DesfaseSolicitud.ElegirVariante(desde, hasta, DateTime.Now, usadas);
+                if (d != original.Desde || h != original.Hasta)
+                    Bitacora.Escribir("  [" + tipoRecEmi + "] " + tipoSolicitud + ": ese rango ya se pidio; se usa una variante con desfase " + d.ToString("yyyy-MM-dd HH:mm:ss") + " a " + h.ToString("yyyy-MM-dd HH:mm:ss") + ".");
+
+                var sat = await SatSoapClient.SolicitarDescargaAsync(cert, llave, await tok.ObtenerAsync(), rfcSolicitante: empresa.RFC,
+                    rfcEmisor: rfcEmisor, rfcReceptor: rfcReceptor, desde: d, hasta: h, tipoSolicitud: tipoSolicitud, estadoTodos: estadoTodos);
+                if (sat.Exito)
+                {
+                    BrosSatDb.RegistrarSolicitud(conn, sat.IdSolicitud, empresa.RFC, tipoRecEmi, d, h, origen, tipoSolicitud);
+                    return new ResultadoSolicitud { Sat = sat, Desde = d, Hasta = h };
+                }
+
+                BrosSatDb.RegistrarIntentoFallido(conn, empresa.RFC, tipoRecEmi, d, h, origen, tipoSolicitud, sat.CodEstatus, sat.Mensaje);
+                if (!DesfaseSolicitud.EsRechazoPorRepetido(sat.CodEstatus, sat.Mensaje) || intento + 1 >= MaxVariantes)
+                    return new ResultadoSolicitud { Sat = sat, Desde = d, Hasta = h };
+
+                Bitacora.Escribir("  [" + tipoRecEmi + "] " + tipoSolicitud + ": el SAT rechazo por parametros repetidos (CodEstatus=" + sat.CodEstatus + "); se reintenta con otra variante...");
+                usadas.Add((d, h));
+            }
+        }
+
         // ---- Metadata al estilo SmartXML -------------------------------------------------------------
         // SmartXML (sistema previo, mismo dueno) SI descargaba metadatos todos los dias: cada hora, por
         // empresa y direccion, pedia DOS rangos que terminan HOY 23:59:59 -- [1-ene del anio -> hoy] y
         // [hoy-3 dias -> hoy] -- y nunca un mes cerrado del pasado. Recibidos con EstadoComprobante="Todos";
         // Emitidos sin ese atributo. Las 86 solicitudes mensuales que hacia Descargas nunca llegaron a
-        // "Terminada". Que rango/hora/forma es la que importa para el SAT no esta demostrado; esto replica
-        // lo que si funcionaba.
+        // "Terminada". Esta forma (dos rangos hasta hoy) SI funciona: confirmada en produccion con clientes
+        // (2026-11-30). No cambiarla sin volver a medir contra el SAT.
         private const int MinutosEntreCiclosMetadata = 55;
         private const int HorasLimiteMetadataAtorada = 6;
         private const int MaxMetadataPendientes = 8;
@@ -278,17 +300,21 @@ namespace BrosLMV.Descargas.Cola
             bool recibidos = tipoRecEmi == "Recibidos";
             foreach (var r in rangos)
             {
-                var sm = await SatSoapClient.SolicitarDescargaAsync(cert, llave, await tok.ObtenerAsync(), rfcSolicitante: empresa.RFC,
-                    rfcEmisor: rfcEmisor, rfcReceptor: rfcReceptor, desde: r.Desde, hasta: hoyFin,
-                    tipoSolicitud: "Metadata", estadoTodos: recibidos);
-                if (!sm.Exito)
+                // Los parametros de Metadata eran IGUALES todo el dia (fin fijo 23:59:59): el SAT rechazaba las repeticiones
+                // ("agotadas de por vida"). Ahora cada ciclo usa una variante nueva (inicio unos segundos antes).
+                var res = await SolicitarConDesfaseAsync(conn, empresa, tipoRecEmi, cert, llave, tok, rfcEmisor, rfcReceptor,
+                    r.Desde, hoyFin, "Metadata", "SmartXML", estadoTodos: recibidos);
+                if (res.Frenado)
                 {
-                    BrosSatDb.RegistrarIntentoFallido(conn, empresa.RFC, tipoRecEmi, r.Desde, hoyFin, "SmartXML", "Metadata", sm.CodEstatus, sm.Mensaje);
-                    Bitacora.EscribirError("  [" + tipoRecEmi + "] Metadata (" + r.Nombre + ") rechazada por el SAT: " + sm.Error + " -- se reintenta en el siguiente ciclo horario.");
+                    Bitacora.Escribir("  [" + tipoRecEmi + "] Metadata en pausa por el freno de rechazos del SAT; se retoma solo.");
                     return;
                 }
-                BrosSatDb.RegistrarSolicitud(conn, sm.IdSolicitud, empresa.RFC, tipoRecEmi, r.Desde, hoyFin, "SmartXML", "Metadata");
-                Bitacora.Escribir("  [" + tipoRecEmi + "] Metadata (" + r.Nombre + ") solicitada " + r.Desde.ToString("yyyy-MM-dd") + " a " + hoyFin.ToString("yyyy-MM-dd HH:mm:ss") + ".");
+                if (!res.Sat.Exito)
+                {
+                    Bitacora.EscribirError("  [" + tipoRecEmi + "] Metadata (" + r.Nombre + ") rechazada por el SAT: " + res.Sat.Error + " -- se reintenta en el siguiente ciclo horario con parametros distintos.");
+                    continue; // el otro rango (anio / 3 dias) se intenta igual
+                }
+                Bitacora.Escribir("  [" + tipoRecEmi + "] Metadata (" + r.Nombre + ") solicitada " + res.Desde.ToString("yyyy-MM-dd HH:mm:ss") + " a " + res.Hasta.ToString("yyyy-MM-dd HH:mm:ss") + ".");
             }
         }
 
@@ -313,18 +339,16 @@ namespace BrosLMV.Descargas.Cola
                 var ultimo = BrosSatDb.ObtenerFechaUltimaSolicitudDe(conn, empresa.RFC, tipoRecEmi, "CFDI", "Faltantes");
                 if (ultimo.HasValue && (DateTime.UtcNow - ultimo.Value).TotalHours < 6) { Bitacora.Escribir("  [" + tipoRecEmi + "] " + faltan + " CFDI faltan en " + anio + "-" + mes.ToString("00") + " (reintento reciente, se espera)."); return; }
 
-                int previos = BrosSatDb.ContarSolicitudesDelRango(conn, empresa.RFC, "CFDI", tipoRecEmi, primero, fin);
-                var desde = primero.AddDays(-Math.Min(previos, 10));
-                Bitacora.Escribir("  [" + tipoRecEmi + "] Faltan " + faltan + " CFDI vigentes de " + anio + "-" + mes.ToString("00") + " segun Metadata; se pide el mes completo " + desde.ToString("yyyy-MM-dd") + " a " + fin.ToString("yyyy-MM-dd") + "...");
-                var solic = await SatSoapClient.SolicitarDescargaAsync(cert, llave, await tok.ObtenerAsync(), rfcSolicitante: empresa.RFC, rfcEmisor: rfcEmisor, rfcReceptor: rfcReceptor,
-                    desde: desde, hasta: fin, tipoSolicitud: "CFDI");
-                if (!solic.Exito)
+                Bitacora.Escribir("  [" + tipoRecEmi + "] Faltan " + faltan + " CFDI vigentes de " + anio + "-" + mes.ToString("00") + " segun Metadata; se pide el mes completo " + primero.ToString("yyyy-MM-dd") + " a " + fin.ToString("yyyy-MM-dd") + " (con desfase si ya se pidio igual)...");
+                // El rechazo ya no deja el mes sin pedir: SolicitarConDesfaseAsync reintenta de inmediato con parametros distintos.
+                var res = await SolicitarConDesfaseAsync(conn, empresa, tipoRecEmi, cert, llave, tok, rfcEmisor, rfcReceptor, primero, fin, "CFDI", "Faltantes");
+                if (res.Frenado) { Bitacora.Escribir("  [" + tipoRecEmi + "] Faltantes en pausa por el freno de rechazos del SAT."); return; }
+                if (!res.Sat.Exito)
                 {
-                    BrosSatDb.RegistrarIntentoFallido(conn, empresa.RFC, tipoRecEmi, desde, fin, "Faltantes", "CFDI", solic.CodEstatus, solic.Mensaje);
-                    Bitacora.EscribirError("  [" + tipoRecEmi + "] Faltantes rechazado por el SAT: " + solic.Error);
+                    Bitacora.EscribirError("  [" + tipoRecEmi + "] Faltantes rechazado por el SAT: " + res.Sat.Error);
                     return;
                 }
-                BrosSatDb.RegistrarSolicitud(conn, solic.IdSolicitud, empresa.RFC, tipoRecEmi, desde, fin, "Faltantes", "CFDI");
+                Bitacora.Escribir("  [" + tipoRecEmi + "] Faltantes solicitado " + res.Desde.ToString("yyyy-MM-dd HH:mm:ss") + " a " + res.Hasta.ToString("yyyy-MM-dd HH:mm:ss") + "; cuando lleguen los XML se anotara en la bitacora.");
                 return; // un mes por pasada: el siguiente se revisa cuando termine este
             }
         }
@@ -353,20 +377,16 @@ namespace BrosLMV.Descargas.Cola
                 if (fin > hasta.AddHours(23).AddMinutes(59).AddSeconds(59)) fin = hasta.AddHours(23).AddMinutes(59).AddSeconds(59);
                 if (primero > fin) continue;
 
-                // Cada barrido del mismo mes amplia el inicio un dia mas (maximo 10) para que los
-                // parametros sean distintos y el SAT no los cuente como la misma solicitud (5002).
-                int previos = BrosSatDb.ContarSolicitudesDelRango(conn, empresa.RFC, "CFDI", tipoRecEmi, primero, fin);
-                var desde = primero.AddDays(-Math.Min(previos, 10));
-                Bitacora.Escribir("  [" + tipoRecEmi + "] Barrido: " + desde.ToString("yyyy-MM-dd") + " a " + fin.ToString("yyyy-MM-dd") + " (verificar que no falte ningun XML)...");
-                var solic = await SatSoapClient.SolicitarDescargaAsync(cert, llave, await tok.ObtenerAsync(), rfcSolicitante: empresa.RFC, rfcEmisor: rfcEmisor, rfcReceptor: rfcReceptor,
-                    desde: desde, hasta: fin, tipoSolicitud: "CFDI");
-                if (!solic.Exito)
+                // Cada barrido del mismo mes usa una variante distinta (desfase en segundos) para que el SAT no lo cuente
+                // como la misma solicitud (5002); ver DesfaseSolicitud.
+                Bitacora.Escribir("  [" + tipoRecEmi + "] Barrido: " + primero.ToString("yyyy-MM-dd") + " a " + fin.ToString("yyyy-MM-dd") + " (verificar que no falte ningun XML)...");
+                var res = await SolicitarConDesfaseAsync(conn, empresa, tipoRecEmi, cert, llave, tok, rfcEmisor, rfcReceptor, primero, fin, "CFDI", "Barrido");
+                if (res.Frenado) { Bitacora.Escribir("  [" + tipoRecEmi + "] Barrido en pausa por el freno de rechazos del SAT."); return; }
+                if (!res.Sat.Exito)
                 {
-                    BrosSatDb.RegistrarIntentoFallido(conn, empresa.RFC, tipoRecEmi, desde, fin, "Barrido", "CFDI", solic.CodEstatus, solic.Mensaje);
-                    Bitacora.EscribirError("  [" + tipoRecEmi + "] Barrido rechazado por el SAT: " + solic.Error);
+                    Bitacora.EscribirError("  [" + tipoRecEmi + "] Barrido rechazado por el SAT: " + res.Sat.Error);
                     return;
                 }
-                BrosSatDb.RegistrarSolicitud(conn, solic.IdSolicitud, empresa.RFC, tipoRecEmi, desde, fin, "Barrido", "CFDI");
             }
         }
     }
@@ -374,6 +394,19 @@ namespace BrosLMV.Descargas.Cola
     // Calculo de huecos sobre un conjunto de rangos ya cubiertos.
     internal static class Huecos
     {
+        // Dias de calendario que una solicitud [desde, hasta] cubre COMPLETOS, o null si ninguno.
+        // - Un inicio con hora distinta de 00:00:00 solo cubre desde el dia SIGUIENTE (las variantes de desfase empiezan unos
+        //   segundos antes, a las 23:59:5x del dia anterior: ese dia anterior NO queda cubierto por ellas).
+        // - El fin cubre su propio dia (convencion de siempre: 23:59:59, o una fecha sin hora). DesfaseSolicitud nunca
+        //   empuja el fin al dia siguiente, asi que una variante no puede tapar un dia que no pidio.
+        public static (DateTime Desde, DateTime Hasta)? DiasCompletos(DateTime desde, DateTime hasta)
+        {
+            DateTime primero = desde.TimeOfDay == TimeSpan.Zero ? desde.Date : desde.Date.AddDays(1);
+            DateTime ultimo = hasta.Date;
+            if (primero > ultimo) return null;
+            return (primero, ultimo);
+        }
+
         // Primer tramo de dias SIN cubrir dentro de [desde, hasta] (fechas de calendario), o null si
         // todo el periodo esta cubierto. Un rango cubierto tapa desde el dia de su FechaInicial hasta
         // el dia de su FechaFinal, ambos incluidos.

@@ -88,12 +88,12 @@ namespace BrosLMV.Descargas.Cola
         }
 
         // Carga al ADD de Premium lo descargado que aun no este alli (idempotente, igual que Contabilidad).
-        public static async System.Threading.Tasks.Task<ResultadoContabilidad> CargarAsync(SqlConnection conn, string rfc, PremiumConfig cfg, Action<string> progreso = null, int maximo = 0, ICollection<Guid> soloUuids = null)
+        public static async System.Threading.Tasks.Task<ResultadoContabilidad> CargarAsync(SqlConnection conn, string rfc, PremiumConfig cfg, Action<string> progreso = null, int maximo = 0, ICollection<Guid> soloUuids = null, bool automatico = false)
         {
             if (string.IsNullOrWhiteSpace(cfg.Usuario)) return new ResultadoContabilidad { Error = "Falta el usuario de Premium para cargar al ADD." };
             var emp = BuscarEmpresaAdd(conn, cfg.BaseDatos);
             if (emp == null) return new ResultadoContabilidad { Error = "No se encontró la empresa de Premium «" + cfg.BaseDatos + "»." };
-            return await ContabilidadAdd.CargarEnAsync(conn, rfc, emp, cfg.Usuario, DescifrarClave(cfg), progreso, maximo, soloUuids, false).ConfigureAwait(false);
+            return await ContabilidadAdd.CargarEnAsync(conn, rfc, emp, cfg.Usuario, DescifrarClave(cfg), progreso, maximo, soloUuids, false, automatico).ConfigureAwait(false);
         }
 
         public static async System.Threading.Tasks.Task CargarAutomaticoAsync(SqlConnection conn, string rfc, string nombre)
@@ -102,7 +102,7 @@ namespace BrosLMV.Descargas.Cola
             {
                 var cfg = BrosSatDb.ObtenerPremium(conn, rfc);
                 if (cfg == null || !cfg.CargaAutomatica || string.IsNullOrWhiteSpace(cfg.Usuario)) return;
-                var r = await CargarAsync(conn, rfc, cfg, null).ConfigureAwait(false);
+                var r = await CargarAsync(conn, rfc, cfg, null, automatico: true).ConfigureAwait(false);
                 if (!r.Exito) { Bitacora.EscribirError("  " + nombre + ": no se pudo cargar a Premium: " + r.Error); return; }
                 if (r.Cargados > 0 || r.NoSeCargaron > 0)
                     Bitacora.Escribir("  " + nombre + ": " + r.Cargados + " XML cargados al ADD de Premium, " + r.YaEstaban + " ya estaban" + (r.NoSeCargaron > 0 ? ", " + r.NoSeCargaron + " rechazados por CONTPAQi." : "."));

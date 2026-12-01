@@ -106,6 +106,37 @@ namespace BrosLMV.Descargas.Cola
         // {RFCEmisor} {RFCReceptor} {NombreEmisor} {Fecha} {Total} {TipoComprobante}.
         public static string ResolverRutaArchivo(string carpetaDestino, string plantilla, CfdiParseado c)
         {
+            string nombre = NombreArchivo(plantilla, c);
+            string rutaFinal = Path.Combine(carpetaDestino, nombre + ".xml");
+
+            // Colision real (plantilla ambigua sin {UUID}: dos CFDI distintos comparten
+            // Folio+RFC+Fecha, por ejemplo) -- nunca sobreescribir el XML de OTRO CFDI, se
+            // distingue con un sufijo corto del UUID.
+            if (File.Exists(rutaFinal))
+                rutaFinal = Path.Combine(carpetaDestino, nombre + "_" + c.UUID.ToString("N").Substring(0, 8) + ".xml");
+
+            return rutaFinal;
+        }
+
+        // Igual que la anterior, pero idempotente: si el archivo ya existe Y tiene exactamente este contenido (el mismo CFDI que
+        // quedo en disco en un intento anterior cuyo guardado en la base fallo) se reutiliza esa ruta en vez de crear un duplicado con sufijo.
+        public static string ResolverRutaArchivo(string carpetaDestino, string plantilla, CfdiParseado c, string contenidoXml)
+        {
+            string nombre = NombreArchivo(plantilla, c);
+            string rutaBase = Path.Combine(carpetaDestino, nombre + ".xml");
+            if (!File.Exists(rutaBase)) return rutaBase;
+            if (MismoContenido(rutaBase, contenidoXml)) return rutaBase;
+            string rutaSufijo = Path.Combine(carpetaDestino, nombre + "_" + c.UUID.ToString("N").Substring(0, 8) + ".xml");
+            return rutaSufijo; // si ya existe con el mismo contenido, WriteAllText lo reescribe igual: no se duplica
+        }
+
+        private static bool MismoContenido(string ruta, string contenido)
+        {
+            try { return File.ReadAllText(ruta) == contenido; } catch { return false; }
+        }
+
+        private static string NombreArchivo(string plantilla, CfdiParseado c)
+        {
             string nombre = string.IsNullOrWhiteSpace(plantilla) ? "{UUID}" : plantilla;
             // Se acepta tambien [UUID] (corchetes): una empresa se dio de alta con la plantilla escrita
             // asi y TODOS sus XML quedaron con el nombre literal "[UUID].xml" mas un sufijo.
@@ -125,16 +156,7 @@ namespace BrosLMV.Descargas.Cola
             foreach (char invalido in Path.GetInvalidFileNameChars())
                 nombre = nombre.Replace(invalido, '_');
             if (string.IsNullOrWhiteSpace(nombre)) nombre = c.UUID.ToString();
-
-            string rutaFinal = Path.Combine(carpetaDestino, nombre + ".xml");
-
-            // Colision real (plantilla ambigua sin {UUID}: dos CFDI distintos comparten
-            // Folio+RFC+Fecha, por ejemplo) -- nunca sobreescribir el XML de OTRO CFDI, se
-            // distingue con un sufijo corto del UUID.
-            if (File.Exists(rutaFinal))
-                rutaFinal = Path.Combine(carpetaDestino, nombre + "_" + c.UUID.ToString("N").Substring(0, 8) + ".xml");
-
-            return rutaFinal;
+            return nombre;
         }
     }
 }

@@ -181,6 +181,31 @@ CREATE TABLE SolicitudDescargaPaquete (
 -- en vivo: CodEstatus=5008, Maximo de descargas permitidas, en un paquete de 1332 CFDIs.
 IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id=OBJECT_ID('SolicitudDescargaPaquete') AND name='UltimoError')
     ALTER TABLE SolicitudDescargaPaquete ADD UltimoError NVARCHAR(500) NULL;
+-- Paquete que el SAT YA entrego (cuenta como descarga gastada) pero del que no se pudo guardar algun XML por un
+-- fallo NUESTRO (disco, base de datos, XML ilegible). ProcesoPendiente=1 = se vuelve a procesar el ZIP que quedo
+-- guardado en la carpeta _paquetes, sin pedirselo otra vez al SAT. ProcesoError dice cuales XML fallaron. Si tras
+-- varios intentos sigue fallando, ProcesoPendiente pasa a 0 pero ProcesoError se conserva: el rango deja de contar
+-- como cubierto y se vuelve a pedir (y Salud lo reporta).
+IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id=OBJECT_ID('SolicitudDescargaPaquete') AND name='ProcesoPendiente')
+    ALTER TABLE SolicitudDescargaPaquete ADD ProcesoPendiente BIT NOT NULL DEFAULT 0;
+IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id=OBJECT_ID('SolicitudDescargaPaquete') AND name='ProcesoIntentos')
+    ALTER TABLE SolicitudDescargaPaquete ADD ProcesoIntentos INT NOT NULL DEFAULT 0;
+IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id=OBJECT_ID('SolicitudDescargaPaquete') AND name='ProcesoError')
+    ALTER TABLE SolicitudDescargaPaquete ADD ProcesoError NVARCHAR(1000) NULL;
+
+-- XML que CONTPAQi rechazo al cargarlos al ADD (Contabilidad o Premium): se recuerda el UUID y la huella del archivo
+-- (fecha de modificacion + tamano) para no volver a intentarlos cada pasada. Se reintentan si el archivo cambia o
+-- una vez al dia.
+IF NOT EXISTS (SELECT 1 FROM sys.tables WHERE name = 'AddCargaRechazada')
+CREATE TABLE AddCargaRechazada (
+    GuidDsl NVARCHAR(40) NOT NULL,
+    UUID UNIQUEIDENTIFIER NOT NULL,
+    ArchivoFecha DATETIME2 NULL,
+    ArchivoTamano BIGINT NULL,
+    Intentos INT NOT NULL DEFAULT 1,
+    UltimoIntento DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(),
+    PRIMARY KEY (GuidDsl, UUID)
+);
 
 IF NOT EXISTS (SELECT 1 FROM sys.tables WHERE name = 'CfdiRecibido')
 CREATE TABLE CfdiRecibido (

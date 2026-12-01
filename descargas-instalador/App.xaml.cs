@@ -85,7 +85,7 @@ namespace BrosLMV.Descargas.Instalador
                 Task.Run(() =>
                 {
                     string resumen; bool ok;
-                    try { resumen = Instalador.Ejecutar(cadenaConexion, intervalo); ok = true; }
+                    try { resumen = Instalador.Ejecutar(cadenaConexion, intervalo, out ok); }
                     catch (Exception ex) { resumen = "No se pudo completar la instalación:\n\n" + ex.Message; ok = false; Log(ex); }
 
                     Dispatcher.Invoke(() =>
