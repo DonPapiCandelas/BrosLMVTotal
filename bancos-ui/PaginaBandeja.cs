@@ -55,8 +55,8 @@ namespace BrosLMV.BancosUI
         private void Construir()
         {
             _raiz.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            _raiz.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star), MinHeight = 130 });
-            _raiz.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1.25, GridUnitType.Star), MinHeight = 160 });
+            _raiz.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });      // la lista toma el alto de su contenido (con tope y scroll)
+            _raiz.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star), MinHeight = 300 });   // el detalle es el que crece con la ventana
             _raiz.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
             var barra = new DockPanel { Margin = new Thickness(20, 14, 20, 10), LastChildFill = true };
@@ -67,7 +67,7 @@ namespace BrosLMV.BancosUI
             barra.Children.Add(_carpetaTxt);
             Grid.SetRow(barra, 0); _raiz.Children.Add(barra);
 
-            var scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = _lista, Margin = new Thickness(20, 0, 20, 0) };
+            var scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = _lista, Margin = new Thickness(20, 0, 20, 0), MaxHeight = 170 };
             var caja = new Border { Background = Tema.Superficie, BorderBrush = Tema.Linea, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(12), Child = scroll, Margin = new Thickness(20, 0, 20, 0) };
             scroll.Margin = new Thickness(0);
             Grid.SetRow(caja, 1); _raiz.Children.Add(caja);
@@ -227,13 +227,17 @@ namespace BrosLMV.BancosUI
             int listos = _items.Count(i => i.Estado == EstadoArchivo.Listo);
             int movs = _items.Where(i => i.Estado == EstadoArchivo.Listo).Sum(i => i.TotalNuevos);
             int revisar = _items.Count(i => i.Estado == EstadoArchivo.Revisar && i.Chip != "Leyendo…");
+            int noCuadran = _items.Count(i => i.Estado == EstadoArchivo.NoCuadra);
+            int sinVerificar = _items.Count(i => i.Estado == EstadoArchivo.SinVerificar);
             int sin = _items.Count(i => i.Estado == EstadoArchivo.SinLayout || i.Estado == EstadoArchivo.Error);
             var partes = new List<string>();
             if (_mensaje.Length > 0) partes.Add(_mensaje);
             else
             {
-                partes.Add(listos + " listos");
+                partes.Add(listos + (listos == 1 ? " listo" : " listos"));
                 if (revisar > 0) partes.Add(revisar + " por revisar");
+                if (noCuadran > 0) partes.Add(noCuadran + (noCuadran == 1 ? " no cuadra (no se carga)" : " no cuadran (no se cargan)"));
+                if (sinVerificar > 0) partes.Add(sinVerificar + (sinVerificar == 1 ? " sin verificar (no se carga)" : " sin verificar (no se cargan)"));
                 if (sin > 0) partes.Add(sin + " sin layout o con error");
             }
             _resumen.Text = string.Join(" · ", partes);
@@ -243,7 +247,7 @@ namespace BrosLMV.BancosUI
 
         private static Tono TonoDe(AnalisisArchivo a)
         {
-            switch (a.Estado) { case EstadoArchivo.Listo: return Tono.Bueno; case EstadoArchivo.Revisar: return a.Chip == "Leyendo…" ? Tono.Neutro : Tono.Aviso; case EstadoArchivo.YaCargado: return Tono.Neutro; default: return Tono.Malo; }
+            switch (a.Estado) { case EstadoArchivo.Listo: return a.Chip == "Listo" ? Tono.Bueno : Tono.Aviso; case EstadoArchivo.NoCuadra: return Tono.Malo; case EstadoArchivo.SinVerificar: return Tono.Aviso; case EstadoArchivo.Revisar: return a.Chip == "Leyendo…" ? Tono.Neutro : Tono.Aviso; case EstadoArchivo.YaCargado: return Tono.Neutro; default: return Tono.Malo; }
         }
 
         private UIElement Fila(AnalisisArchivo a)
@@ -279,13 +283,19 @@ namespace BrosLMV.BancosUI
 
         private UIElement Detalle(AnalisisArchivo a)
         {
-            var panel = new DockPanel { Margin = new Thickness(0) };
+            var panel = new Grid();
+            panel.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            panel.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star), MinHeight = 160 });
             var cab = new StackPanel { Margin = new Thickness(16, 12, 16, 8) };
-            DockPanel.SetDock(cab, Dock.Top); panel.Children.Add(cab);
+            // la cabecera crece con la comprobacion: si no cabe, se desplaza sin quitarle todo el lugar a los movimientos
+            var cabScroll = new ScrollViewer { Content = cab, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, MaxHeight = 330 };
+            Grid.SetRow(cabScroll, 0); panel.Children.Add(cabScroll);
+            // la tabla de movimientos conserva su lugar: si la cabecera no cabe, es ella la que hace scroll
+            panel.SizeChanged += (s, e) => cabScroll.MaxHeight = Math.Max(90, panel.ActualHeight - 200);
 
             var fila1 = new DockPanel { LastChildFill = true };
             var acciones = new StackPanel { Orientation = Orientation.Horizontal };
-            if (a.Estado == EstadoArchivo.SinLayout || a.Estado == EstadoArchivo.Error || a.Estado == EstadoArchivo.Revisar)
+            if (a.Estado == EstadoArchivo.SinLayout || a.Estado == EstadoArchivo.Error || a.Estado == EstadoArchivo.Revisar || a.Estado == EstadoArchivo.NoCuadra || a.Estado == EstadoArchivo.SinVerificar)
                 acciones.Children.Add(Tema.Boton("Abrir en Layouts", (s, e) => _dueno.AbrirEditor(a), false, true));
             acciones.Children.Add(Tema.Boton("Quitar", (s, e) => { _items.Remove(a); if (_sel == a) _sel = _items.FirstOrDefault(); Pintar(); }, false, true));
             DockPanel.SetDock(acciones, Dock.Right); fila1.Children.Add(acciones);
@@ -329,10 +339,31 @@ namespace BrosLMV.BancosUI
                 }
             }
 
-            var notas = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
-            foreach (var n in a.Notas.Concat(a.Mensaje.Length > 0 ? new[] { a.Mensaje } : new string[0]).Where(x => !x.StartsWith("No reconocí el banco")).Take(4))
+            var cmp = a.Comprobante;
+            if (cmp != null) cab.Children.Add(BloqueComprobacion(a, cmp));
+            bool sinVerificarCmp = cmp != null && cmp.Estado == ComprobanteEstado.SinVerificar;
+            if (cmp != null && cmp.Estado != ComprobanteEstado.Cuadra && cmp.Motivos.Count > 0)
             {
-                bool aviso = n.StartsWith("OJO") || n.Contains("no cuadra") || n.Contains("500") || n.Contains("tránsito") || n.Contains("revisión") || a.Estado == EstadoArchivo.Error;
+                // No cuadra o no hay con que comprobarlo: el motivo completo, tal cual, sin recortar.
+                Brush fondoM, textoM; Tema.Colores(cmp.Estado == ComprobanteEstado.NoCuadra ? Tono.Malo : Tono.Aviso, out fondoM, out textoM);
+                var motivos = new StackPanel();
+                foreach (var m in cmp.Motivos) motivos.Children.Add(new TextBlock { Text = m, FontSize = 12, Foreground = textoM, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 3) });
+                cab.Children.Add(new Border { Background = fondoM, CornerRadius = new CornerRadius(8), Padding = new Thickness(10, 7, 10, 4), Margin = new Thickness(0, 8, 0, 0), Child = motivos });
+            }
+            if (a.Incompleto.Length > 0 || sinVerificarCmp)
+            {
+                // No cuadra con sus propios totales o no hay con que comprobarlo: no se carga salvo que la persona lo pida de forma explicita (por archivo).
+                var forzar = new CheckBox { Content = a.Incompleto.Length > 0 ? "Cargar aunque no cuadre" : "Cargar sin comprobar", IsChecked = a.CargarSinComprobar, Margin = new Thickness(0, 8, 0, 0), Foreground = Tema.Texto, FontSize = 12 };
+                if (cmp != null) forzar.ToolTip = string.Join(" ", cmp.Motivos);
+                forzar.Click += (s, e) => { a.CargarSinComprobar = forzar.IsChecked == true; Analizador.Reevaluar(a, (cc, d, h) => _ctx.Banco.Existentes(cc, d, h), (cc, ff) => _ctx.Banco.SaldoAnterior(cc, ff)); Pintar(); };
+                cab.Children.Add(forzar);
+            }
+            var notas = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
+            // Lo que ya dice el bloque «Comprobación» o los motivos no se repite como nota.
+            Func<string, bool> yaDicho = x => cmp != null && (cmp.Confirmaciones.Contains(x) || cmp.Motivos.Contains(x) || x.StartsWith("El saldo no cuadra en") || x.Contains("se ignoraron por no tener una fecha válida") || x == cmp.TextoNoCuadra);
+            foreach (var n in a.Notas.Concat(a.Mensaje.Length > 0 ? new[] { a.Mensaje } : new string[0]).Where(x => !x.StartsWith("No reconocí el banco") && !(a.Incompleto.Length > 0 && a.Incompleto.Contains(x)) && !yaDicho(x)).Take(4))
+            {
+                bool aviso = n.Contains("no se leyó completo") || n.Contains("no cuadra") || n.Contains("500") || n.Contains("tránsito") || n.Contains("revisión") || a.Estado == EstadoArchivo.Error;
                 var chip = Tema.Chip(n.Length > 110 ? n.Substring(0, 107) + "…" : n, aviso ? Tono.Aviso : Tono.Neutro); chip.Margin = new Thickness(0, 0, 6, 6); chip.ToolTip = n; notas.Children.Add(chip);
             }
             if (notas.Children.Count > 0) cab.Children.Add(notas);
@@ -358,8 +389,110 @@ namespace BrosLMV.BancosUI
             var rs = new Style(typeof(DataGridRow));
             var tr = new DataTrigger { Binding = new System.Windows.Data.Binding("Estado"), Value = "Repetido" }; tr.Setters.Add(new Setter(Control.ForegroundProperty, Brushes.Gray));
             rs.Triggers.Add(tr); dg.RowStyle = rs;
-            panel.Children.Add(new Border { BorderBrush = Tema.Linea, BorderThickness = new Thickness(0, 1, 0, 0), Child = dg });
+            var tabla = new Border { BorderBrush = Tema.Linea, BorderThickness = new Thickness(0, 1, 0, 0), Child = dg };
+            Grid.SetRow(tabla, 1); panel.Children.Add(tabla);
             return panel;
+        }
+
+        // ---------- comprobacion ----------
+        private readonly Dictionary<AnalisisArchivo, VentanaDescartados> _ventanasDescartados = new Dictionary<AnalisisArchivo, VentanaDescartados>();
+
+        // Una sola ventana por archivo: si ya esta abierta se trae al frente. No es modal.
+        public VentanaDescartados VerDescartados(AnalisisArchivo a)
+        {
+            VentanaDescartados v;
+            if (_ventanasDescartados.TryGetValue(a, out v) && v.IsLoaded)
+            {
+                if (v.WindowState == WindowState.Minimized) v.WindowState = WindowState.Normal;
+                v.Activate(); v.Topmost = true; v.Topmost = false;
+                return v;
+            }
+            v = new VentanaDescartados(a, _dueno);
+            v.Closed += (s, e) => _ventanasDescartados.Remove(a);
+            _ventanasDescartados[a] = v;
+            v.Show();
+            return v;
+        }
+
+        // Una linea por dato, en lenguaje llano: lo que se leyo contra lo que el propio documento dice.
+        private UIElement BloqueComprobacion(AnalisisArchivo a, Comprobante c)
+        {
+            var filas = new StackPanel();
+            Action<Tono, string, Button> linea = (tono, texto, boton) =>
+            {
+                Brush fondo, color; Tema.Colores(tono, out fondo, out color);
+                string glifo = tono == Tono.Bueno ? "✓" : tono == Tono.Malo ? "✕" : tono == Tono.Aviso ? "!" : "·";
+                var icono = new Border { Width = 18, Height = 18, CornerRadius = new CornerRadius(9), Background = fondo, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 1, 8, 0),
+                    Child = new TextBlock { Text = glifo, FontSize = 11, FontWeight = FontWeights.Bold, Foreground = color, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center } };
+                var f = new DockPanel { Margin = new Thickness(0, 2, 0, 2), LastChildFill = true };
+                DockPanel.SetDock(icono, Dock.Left); f.Children.Add(icono);
+                if (boton != null) { boton.Margin = new Thickness(8, 0, 0, 0); DockPanel.SetDock(boton, Dock.Right); f.Children.Add(boton); }
+                f.Children.Add(new TextBlock { Text = texto, FontSize = 12, Foreground = Tema.Texto, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center });
+                filas.Children.Add(f);
+            };
+            var ci = System.Globalization.CultureInfo.InvariantCulture;
+
+            // 1) cuanto se leyo
+            string leido = "Leí " + c.Leidos.ToString("#,##0") + (c.Leidos == 1 ? " movimiento" : " movimientos");
+            if (c.PaginasTotal > 0) leido += " de " + c.PaginasTotal + (c.PaginasTotal == 1 ? " página" : " páginas");
+            linea(c.Leidos > 0 ? Tono.Bueno : Tono.Malo, leido, null);
+            if (c.PaginasSinTexto > 0)
+                linea(Tono.Aviso, c.PaginasSinTexto + (c.PaginasSinTexto == 1 ? " página sin texto (es una imagen): puede haber movimientos que no pude leer. Pide el archivo en CSV o Excel." : " páginas sin texto (son imágenes): puede haber movimientos que no pude leer. Pide el archivo en CSV o Excel."), null);
+            if (c.HojasIgnoradas.Count > 0)
+                linea(Tono.Aviso, "El libro trae otras hojas con datos que no usé (" + string.Join(", ", c.HojasIgnoradas) + "). Si tienen movimientos, cárgalos por separado.", null);
+
+            // 2) totales que declara el documento
+            bool hayTotales = c.DeclDepositosN.HasValue || c.DeclRetirosN.HasValue || c.DeclDepositosImp.HasValue || c.DeclRetirosImp.HasValue;
+            if (!hayTotales) linea(c.EsperaTotales ? Tono.Aviso : Tono.Neutro, c.EsperaTotales ? "No encontré los totales del banco en este archivo." : "El archivo no trae totales.", null);
+            else
+            {
+                var dif = new List<string>();
+                if (c.DeclRetirosImp.HasValue) dif.Add(BancoPdf.DifImporte(c.DeclRetirosImp.Value, c.LeidosRetirosImp, "cargos"));
+                if (c.DeclDepositosImp.HasValue) dif.Add(BancoPdf.DifImporte(c.DeclDepositosImp.Value, c.LeidosDepositosImp, "abonos"));
+                if (c.DeclDepositosN.HasValue) dif.Add(BancoPdf.DifCantidad(c.DeclDepositosN.Value, c.LeidosDepositosN, "depósitos"));
+                if (c.DeclRetirosN.HasValue) dif.Add(BancoPdf.DifCantidad(c.DeclRetirosN.Value, c.LeidosRetirosN, "retiros"));
+                string faltan = BancoPdf.TextoNoCuadra(dif);
+                if (faltan.Length > 0) linea(Tono.Malo, "No cuadra con los totales del banco: " + faltan + ".", null);
+                else
+                {
+                    var det = new List<string>();
+                    if (c.DeclRetirosImp.HasValue) det.Add("cargos $" + c.LeidosRetirosImp.ToString("#,##0.00", ci));
+                    if (c.DeclDepositosImp.HasValue) det.Add("abonos $" + c.LeidosDepositosImp.ToString("#,##0.00", ci));
+                    if (c.DeclDepositosN.HasValue) det.Add(c.LeidosDepositosN + " depósitos");
+                    if (c.DeclRetirosN.HasValue) det.Add(c.LeidosRetirosN + " retiros");
+                    linea(Tono.Bueno, "Cuadra con los totales del banco (" + string.Join(", ", det) + ")", null);
+                }
+            }
+
+            // 3) saldo corrido
+            if (c.Cadena == CadenaSaldo.Rota) linea(Tono.Malo, "El saldo no cuadra en " + c.Rupturas + (c.Rupturas == 1 ? " renglón" : " renglones") + ": falta algún movimiento, el archivo está incompleto o se mezclaron cuentas.", null);
+            else if (c.Cadena == CadenaSaldo.Verificada && c.ConSaldo == c.Leidos) linea(Tono.Bueno, "El saldo corrido cuadra", null);
+            else if (c.Cadena == CadenaSaldo.Verificada) linea(Tono.Aviso, "El saldo corrido cuadra, pero solo " + c.ConSaldo + " de " + c.Leidos + " movimientos traen saldo", null);
+            else linea(Tono.Neutro, "El archivo no trae saldo", null);
+
+            // 4) periodo
+            if (c.PeriodoDesde.HasValue && c.PeriodoHasta.HasValue)
+            {
+                string per = "Periodo del " + c.PeriodoDesde.Value.ToString("dd/MM") + " al " + c.PeriodoHasta.Value.ToString("dd/MM");
+                bool fuera = c.FechaMin.HasValue && c.FechaMax.HasValue && (c.FechaMin.Value < c.PeriodoDesde.Value || c.FechaMax.Value > c.PeriodoHasta.Value);
+                if (fuera) linea(Tono.Malo, per + ": hay movimientos fuera del periodo (del " + c.FechaMin.Value.ToString("dd/MM/yyyy") + " al " + c.FechaMax.Value.ToString("dd/MM/yyyy") + ")", null);
+                else linea(Tono.Bueno, per + ": todas las fechas dentro", null);
+            }
+
+            // 5) lo que no se uso
+            if (c.DescartadosTotal > 0)
+            {
+                string t = c.DescartadosTotal.ToString("#,##0") + (c.DescartadosTotal == 1 ? " renglón que no usé" : " renglones que no usé");
+                if (c.DescartadosConImporte > 0) t += " (" + c.DescartadosConImporte + (c.DescartadosConImporte == 1 ? " parece un movimiento)" : " parecen movimientos)");
+                linea(c.DescartadosConImporte > 0 ? Tono.Aviso : Tono.Neutro, t, Tema.Boton("Ver qué no se leyó", (s, e) => VerDescartados(a), false, true));
+            }
+
+            var caja = new Border { Background = Tema.Pagina, BorderBrush = Tema.Linea, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), Padding = new Thickness(12, 8, 12, 8), Margin = new Thickness(0, 10, 0, 0) };
+            var contenido = new StackPanel();
+            contenido.Children.Add(Tema.Txt("Comprobación", 12, true, Tema.Texto2));
+            contenido.Children.Add(filas);
+            caja.Child = contenido;
+            return caja;
         }
 
         // ---------- cargar ----------

@@ -22,6 +22,7 @@ cada terminal (`C:\BrosLMV\bin\broslmv_cred.dat`); sin ella prueba autenticació
 ## Qué hace
 - **Bandeja.** Carpeta vigilada por empresa (se guarda en la base), arrastrar o elegir archivos. Cada archivo se lee solo y queda en un estado: *Listo*, *Revisar*
   (falta elegir o confirmar cuenta, saldo que no cuadra, tope de 500), *Ya cargado*, *Sin layout* o *Error*. Detalle con cuenta, avisos y vista previa de movimientos (repetidos en gris).
+- **Comprobante de lectura (desde la 3.2.8).** La app nunca dice *Listo* si no puede probar que leyó todo. Cada archivo se compara con lo que declara el propio documento (totales y cantidades, periodo) y con su saldo corrido; los renglones que no se usaron se cuentan con su motivo («Ver qué no se leyó»). Estados extra: *No cuadra* y *Sin verificar*; ninguno se carga salvo que la persona marque la casilla del archivo. Tarjetas y Monex (sin saldo ni totales) quedan *Sin verificar* a propósito.
 - **Carga todo o nada**, un archivo con varias cuentas (Monex por divisa) en una sola transacción. Los archivos de la carpeta pasan a `Procesados\aaaa-mm`. **Deshacer última** da de baja lo cargado (como lo hace Comercial: `DeletedOn`) mientras no tenga movimiento ligado.
 - **Formatos:** CSV, TXT, Excel (.xlsx), `.xls` que en realidad es texto (Monex) y PDF con texto (se leen con PdfPig, sin OCR): BBVA (impresión de BBVANet, impresión del export y estado de cuenta oficial, incluido el «Libretón» de varias páginas) y Banamex (MiCuenta y tarjeta de crédito). Cada PDF se valida contra los totales que declara el propio estado de cuenta y lo dice en las notas.
 - **Cuentas de la empresa:** la lista sale de *Cuentas bancarias y tarjetas* de Comercial (`orgFinancialEntity`, tipos 1 y 2) **solo del titular propio** (`orgBusinessEntity.IsOwned = 1`). Esa tabla también guarda las cuentas de cada proveedor y cliente (cientos o miles en una base real); sin ese filtro la lista se llenaba de «Cuenta Proveedor» y no se reconocía la cuenta del archivo (corregido en la 3.2.7).
@@ -69,7 +70,7 @@ FROM x WHERE rn > 1 GROUP BY FinancialEntityID, DateAffectation ORDER BY 2 DESC;
 ```
 
 ## Pruebas
-`dotnet test bancos-pruebas` (53 pruebas): regresión contra los 95 archivos reales de `Entrenamiento\Bancos` (privado, fuera del repo; se omite si no está; `BROSLMV_BANCOS_ACTUALIZAR_GOLDEN=1` acepta una mejora a propósito), layouts, anti-duplicados,
+`dotnet test bancos-pruebas` (73 pruebas; 1 omitida a propósito hasta la Fase 2 de duplicados): regresión contra los 95 archivos reales de `Entrenamiento\Bancos` (privado, fuera del repo; se omite si no está; `BROSLMV_BANCOS_ACTUALIZAR_GOLDEN=1` acepta una mejora a propósito), layouts, anti-duplicados,
 analizador y, contra el laboratorio `BROSLMV_DESARROLLO`, carga, deshacer, layouts versionados, configuración y permisos (se omiten sin SQL Server).
 
 ## Pendiente

@@ -18,6 +18,7 @@ namespace BrosLMV.Bancos.Motor
         public List<string> Errores = new List<string>();       // bloquean la importacion
         public List<string> Avisos = new List<string>();
         public int FilasIgnoradas;
+        public Comprobante Comprobante = new Comprobante();     // lo que se leyo, lo que se descarto y la cadena de saldo (el Analizador lo une al del lector)
         public DateTime? Desde, Hasta;
         public decimal? SaldoInicial, SaldoFinal;
         public int RupturasSaldo;                               // renglones donde saldo anterior +/- movimiento no da el saldo

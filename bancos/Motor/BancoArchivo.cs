@@ -256,6 +256,14 @@ namespace BrosLMV.Bancos.Motor
         {
             var r = new BancoResultado();
             if (!mapa.Completo) { r.Errores.Add("Faltan columnas: se necesita al menos la fecha y el cargo, el abono o el importe."); return r; }
+            // Una sola de las dos columnas (cargo o abono) y sin importe aparte: la otra mitad de los movimientos se perderia en silencio.
+            if (mapa.Importe < 0 && (mapa.Cargo >= 0) != (mapa.Abono >= 0))
+            {
+                r.Errores.Add(mapa.Cargo >= 0
+                    ? "Encontré la columna de cargos pero no la de abonos: sin las dos no puedo saber qué entró. Revisa los nombres de las columnas o elígelas a mano en Layouts."
+                    : "Encontré la columna de abonos pero no la de cargos: sin las dos no puedo saber qué salió. Revisa los nombres de las columnas o elígelas a mano en Layouts.");
+                return r;
+            }
             string Celda(string[] f, int i) => i >= 0 && i < f.Length ? BancoTexto.Limpiar(f[i]) : "";
             var crudos = new List<BancoMov>();
             int ignoradasConImporte = 0, enTransito = 0, infoMonedaExtranjera = 0; var muestraIgnoradas = new List<string>(); string tarjetaSeccion = "";
@@ -271,6 +279,10 @@ namespace BrosLMV.Bancos.Motor
                     if (sec.Success) { tarjetaSeccion = char.ToUpperInvariant(sec.Groups[1].Value[0]) + sec.Groups[1].Value.Substring(1).ToLowerInvariant() + " *" + sec.Groups[2].Value; continue; }
                     r.FilasIgnoradas++;
                     bool conImporte = new[] { mapa.Cargo, mapa.Abono, mapa.Importe }.Any(c => c >= 0 && BancoValor.EsMontoNoVacio(Celda(f, c)) && BancoValor.Monto(Celda(f, c), out decimal x) && x != 0);
+                    string textoFila = string.Join(" | ", f.Where(x => !string.IsNullOrWhiteSpace(x)).Select(x => x.Trim()));
+                    if (Regex.IsMatch(textoFila, @"(?i)\b(totales?|saldo\s+(inicial|final|anterior|promedio|actual|disponible))\b")) r.Comprobante.Descartar("fila " + n, textoFila, "Renglón de totales o saldos del archivo: no es un movimiento.", false);
+                    else if (conImporte) r.Comprobante.Descartar("fila " + n, textoFila, Celda(f, mapa.Fecha).Length > 0 ? "Trae importe pero la fecha «" + Celda(f, mapa.Fecha) + "» no es válida." : "Trae importe pero no trae fecha.", true);
+                    else r.Comprobante.Descartar("fila " + n, textoFila, "Sin fecha ni importe: título, encabezado o renglón informativo.", false);
                     if (conImporte && crudos.Count > 0 && Celda(f, mapa.Fecha).Length > 0) { ignoradasConImporte++; if (muestraIgnoradas.Count < 5) muestraIgnoradas.Add("fila " + n + ": «" + Celda(f, mapa.Fecha) + "»"); }
                     continue;
                 }
@@ -303,6 +315,7 @@ namespace BrosLMV.Bancos.Motor
                 if (cargo == 0 && abono == 0)                                              // renglones informativos (saldo inicial, totales, importe en moneda extranjera)
                 {
                     r.FilasIgnoradas++;
+                    r.Comprobante.Descartar("fila " + n, string.Join(" | ", f.Where(x => !string.IsNullOrWhiteSpace(x)).Select(x => x.Trim())), "Renglón con fecha pero sin importe (saldo inicial, totales o informativo).", false);
                     if (Regex.IsMatch(Celda(f, mapa.Descripcion), @"^\d{1,2}/\d{1,2}/\d{2,4}\s+[\d.,]+\s+[A-Z]{3}$")) infoMonedaExtranjera++;
                     continue;
                 }
@@ -346,6 +359,9 @@ namespace BrosLMV.Bancos.Motor
                 m.Hash = Sha1(clave + "#" + veces);      // dos renglones identicos el mismo dia son dos movimientos: el contador los distingue
             }
             r.Movs = crudos;
+            r.Comprobante.ContarLeidos(crudos);
+            r.Comprobante.Cadena = !r.SaldoVerificado ? CadenaSaldo.NoAplica : (r.RupturasSaldo > 0 ? CadenaSaldo.Rota : CadenaSaldo.Verificada);
+            r.Comprobante.Rupturas = r.RupturasSaldo;
             r.Desde = crudos.Min(x => x.Fecha); r.Hasta = crudos.Max(x => x.Fecha);
             var primero = crudos[0]; var ultimo = crudos[crudos.Count - 1];
             if (primero.Saldo.HasValue) r.SaldoInicial = primero.Saldo.Value - (r.SaldoDeuda ? primero.Cargo - primero.Abono : primero.Abono - primero.Cargo);

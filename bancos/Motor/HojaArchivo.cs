@@ -12,6 +12,8 @@ namespace BrosLMV.Bancos.Motor
         public string Nombre;
         public List<string[]> Filas;
         public BrosLMV.Bancos.Layouts.Layout LayoutPdf;   // solo PDF: el layout con el que se leyo
+        public Comprobante Comprobante = new Comprobante();   // lo que el lector vio y descarto; el Analizador lo completa y lo evalua
+        public string Incompleto = "";   // solo PDF: motivo por el que la lectura no cuadra con los totales del propio estado de cuenta (vacio = cuadra o no declara totales)
         public override string ToString() { return Nombre + " (" + Filas.Count + " filas)"; }
     }
 }
